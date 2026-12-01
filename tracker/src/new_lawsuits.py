@@ -19,7 +19,7 @@ N일(LOOKBACK_DAYS) 이내에 '신규 접수'된 'AI 학습데이터 저작권' 
 """
 import os
 import html
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import List, Optional
 
@@ -147,7 +147,14 @@ def build_new_lawsuits_section(
                     debug_log(f"[new_lawsuits] 검색 실패({q[:40]}...): {e}")
 
         # 2) Date Filed 기준으로 '신규' 필터 + 도켓 단위 중복 제거
-        cutoff = datetime.now(timezone.utc).date() - timedelta(days=lookback_days)
+        # cutoff 는 표기 날짜(report_date, KST)와 같은 기준일로 계산한다.
+        # (UTC 오늘을 쓰면 조간 07:00 KST = UTC 전날 22:00 이라 기준일이 하루 밀려
+        #  기간 밖 소송이 섞일 수 있다.)
+        try:
+            base_date = datetime.fromisoformat(today[:10]).date()
+        except Exception:
+            base_date = datetime.now(ZoneInfo("Asia/Seoul")).date()
+        cutoff = base_date - timedelta(days=lookback_days)
         by_key: dict = {}
         for h in hits or []:
             date_val = (h.get("dateFiled") or h.get("date_filed") or "")[:10]
