@@ -83,7 +83,7 @@ JSON 배열로만 출력하라. 다른 설명은 절대 출력하지 마라.
 
 규칙:
 - "소송번호*"는 미국 연방 도켓번호 형식(예: 5:26-cv-06206)으로만 채운다. 불확실하면 "".
-- "소송제목 (원고 v. 피고)*"는 "원고 v. 피고" 형태로 정리한다.
+- "소송제목 (원고 v. 피고)*"는 "원고 v. 피고" 형태로 정리한다. 원고가 원문에 없어서 사건명이 "v. 피고"처럼 시작하면 "미확인 원고 v. 피고"로 정리하고 "원고" 값은 빈 문자열로 둔다.
 - 같은 소송이 여러 번 언급되면 하나로 합친다.
 - 근거가 약하거나 추정인 값은 비워 둔다(환각 금지).
 
@@ -92,6 +92,49 @@ JSON 배열로만 출력하라. 다른 설명은 절대 출력하지 마라.
 {text}
 \"\"\"
 """
+
+
+UNKNOWN_PLAINTIFF_LABEL = "미확인 원고"
+# "v. Oz" / "vs. Oz" 처럼 원고 표기가 빠진 사건명
+_LEADING_V_RE = re.compile(r"^\s*v(?:s)?\.?\s+(.+?)\s*$", re.IGNORECASE)
+# "원고 v. 피고" 형태의 사건명
+_CAPTION_RE = re.compile(r"^\s*(.+?)\s+v(?:s)?\.?\s+(.+?)\s*$", re.IGNORECASE)
+# 원고 자리에 실제 이름 대신 들어가는 자리표시자
+_PLACEHOLDER_PLAINTIFF_MARKERS = ("미확인", "미상", "unknown", "unspecified", "unnamed")
+
+
+def _normalize_caption(out: Dict[str, str]) -> None:
+    """원고가 빠진 사건명을 정본 관행("미확인 원고 v. 피고")에 맞게 정리한다.
+
+    수집 원문의 사건명이 "v. Oz"처럼 원고 쪽이 비어 오는 경우가 있다(예:
+    CourtListener docket 75535596, 4:26-cv-16227). 이때 사건명을 그대로 두면
+    "원고 v. 피고" 형식이 깨지므로, 정본 CSV의 기존 관행대로 "미확인 원고 v. 피고"로
+    정리한다. 원고 이름을 지어내지는 않는다(빈 값 유지).
+    """
+    title = out.get(cs.COL_TITLE, "").strip()
+    plaintiff = out.get(cs.COL_PLAINTIFF, "").strip()
+    defendant = out.get(cs.COL_DEFENDANT, "").strip()
+
+    leading = _LEADING_V_RE.match(title)
+    if leading:
+        defendant = defendant or leading.group(1).strip()
+        title = f"{UNKNOWN_PLAINTIFF_LABEL} v. {leading.group(1).strip()}"
+    elif title:
+        caption = _CAPTION_RE.match(title)
+        if caption:
+            left = caption.group(1).strip()
+            if not defendant:
+                defendant = caption.group(2).strip()
+            if not plaintiff and not any(m in left.lower() for m in _PLACEHOLDER_PLAINTIFF_MARKERS):
+                plaintiff = left
+    elif defendant:
+        # 사건명이 비었으면 당사자 값으로 "원고 v. 피고"를 만든다.
+        title = f"{plaintiff or UNKNOWN_PLAINTIFF_LABEL} v. {defendant}"
+
+    out[cs.COL_TITLE] = title
+    out[cs.COL_DEFENDANT] = defendant
+    if plaintiff:
+        out[cs.COL_PLAINTIFF] = plaintiff
 
 
 def _validate(rec: Dict[str, str]) -> Dict[str, str]:
@@ -105,6 +148,7 @@ def _validate(rec: Dict[str, str]) -> Dict[str, str]:
     if docket and not DOCKET_RE.search(docket):
         m = DOCKET_RE.search(docket)
         out[cs.COL_DOCKET] = m.group(0) if m else ""
+    _normalize_caption(out)
     return out
 
 
