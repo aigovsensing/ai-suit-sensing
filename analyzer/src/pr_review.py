@@ -26,7 +26,12 @@ TITLE_RE = re.compile(
 )
 DATA_RE = re.compile(r"^dashboard/data/aisuit_(\d{8}(?:_\d{4})?)\.csv$")
 ALLOWED_AUTHORS = {"github-actions[bot]", "aigovsensing"}
-REQUIRED_NEW_FIELDS = (cs.COL_TITLE, cs.COL_PLAINTIFF, cs.COL_COUNTRY)
+# 신규 레코드 필수값은 정본 스키마에서 *표가 붙은 컬럼(소송제목·국가)만 본다.
+# 원고/피고는 *표가 없는 컬럼이며, 수집 원문에 실제로 원고가 없는 사건이 있다
+# (CourtListener 사건명 "v. Oz" 4:26-cv-16227, In re ..., 미확인 원고 v. ...).
+# 원고를 필수로 요구하면 그런 신규 1건 때문에 제안 전체(NEW/UPDATE)가 거절되어
+# 정상 갱신까지 버려졌다(PR #307, #340, #362).
+REQUIRED_NEW_FIELDS = (cs.COL_TITLE, cs.COL_COUNTRY)
 
 
 @dataclass

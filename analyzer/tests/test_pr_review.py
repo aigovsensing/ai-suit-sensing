@@ -70,3 +70,56 @@ def test_rejects_untrusted_author(tmp_path):
 
 def test_rejects_count_mismatch(tmp_path):
     assert not review(tmp_path, title=TITLE.replace("UPDATE 1", "UPDATE 2")).accepted
+
+
+def test_accepts_new_record_with_unknown_plaintiff(tmp_path):
+    # 회귀(#362): CourtListener 사건명 "v. Oz"(4:26-cv-16227)처럼 원문에 원고가
+    # 없어 원고가 빈 신규 레코드 하나 때문에 제안 전체가 거절되면 안 된다.
+    base = cs.CanonicalCsv([cs.DEFAULT_TITLE], ["추출기간: test"], [record(1, 5000000001, "A v. B")])
+    updated = dict(base.records[0])
+    updated[cs.COL_STATUS] = "진행중"
+    updated[cs.COL_LAST_UPDATE] = STAMP
+    updated[cs.COL_HISTORY] += f"\n[{STAMP}] 진행현황 변경"
+    new = record(2, 5000000002, "미확인 원고 v. Oz")
+    new[cs.COL_PLAINTIFF] = ""
+    new[cs.COL_DOCKET] = "4:26-cv-16227"
+    new[cs.COL_DEFENDANT] = "Oz"
+    new[cs.COL_HISTORY] = f"[{STAMP}] 등록: 신규 소송 추가"
+    new[cs.COL_LAST_UPDATE] = STAMP
+    candidate = cs.CanonicalCsv(base.title_row, base.period_row, [updated, new])
+    base_path, candidate_path = tmp_path / "base.csv", tmp_path / "candidate.csv"
+    cs.save(base, str(base_path)); cs.save(candidate, str(candidate_path))
+
+    result = validate_proposal(
+        str(base_path), str(candidate_path),
+        title=f"🤖 소송 데이터 갱신 제안 (NEW 1/UPDATE 1) — {STAMP}", body=BODY,
+        changed_files=[{"filename": CANDIDATE, "status": "added"}],
+        author="github-actions[bot]", head_ref=f"analyzer/{STAMP}",
+    )
+    assert result.accepted, result.reasons
+    assert (result.new_count, result.update_count) == (1, 1)
+
+
+def test_rejects_new_record_without_country(tmp_path):
+    # 국가* 는 정본 스키마의 *표 필수 컬럼 — 비어 있으면 계속 거절한다.
+    base = cs.CanonicalCsv([cs.DEFAULT_TITLE], ["추출기간: test"], [record(1, 5000000001, "A v. B")])
+    updated = dict(base.records[0])
+    updated[cs.COL_STATUS] = "진행중"
+    updated[cs.COL_LAST_UPDATE] = STAMP
+    updated[cs.COL_HISTORY] += f"\n[{STAMP}] 진행현황 변경"
+    new = record(2, 5000000002, "C v. D")
+    new[cs.COL_COUNTRY] = ""
+    new[cs.COL_HISTORY] = f"[{STAMP}] 등록: 신규 소송 추가"
+    new[cs.COL_LAST_UPDATE] = STAMP
+    candidate = cs.CanonicalCsv(base.title_row, base.period_row, [updated, new])
+    base_path, candidate_path = tmp_path / "base.csv", tmp_path / "candidate.csv"
+    cs.save(base, str(base_path)); cs.save(candidate, str(candidate_path))
+
+    result = validate_proposal(
+        str(base_path), str(candidate_path),
+        title=f"🤖 소송 데이터 갱신 제안 (NEW 1/UPDATE 1) — {STAMP}", body=BODY,
+        changed_files=[{"filename": CANDIDATE, "status": "added"}],
+        author="github-actions[bot]", head_ref=f"analyzer/{STAMP}",
+    )
+    assert not result.accepted
+    assert any("필수값" in reason for reason in result.reasons)
