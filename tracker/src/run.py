@@ -24,7 +24,8 @@ from .courtlistener import (
 from .queries import COURTLISTENER_QUERIES
 from .trend import generate_trend_summary
 from .gemini import get_gemini_model_display_name
-from .email_sender import send_email_report, get_subject_for_report
+from .email_sender import send_email_report
+from .report_email import publish_report, retry_unsent_report
 
 def main() -> None:
     # 0) 환경 변수 로드
@@ -245,14 +246,14 @@ def main() -> None:
                         hits=hits,
                         complaint_documents=cl_docs,
                     )
-                    create_comment(owner, repo, gh_token, issue_no, github_body)
-                    debug_log(f"Issue #{issue_no} Gemini 동향 요약 댓글 업로드 완료")
-                    # 이메일 발송
-                    try:
-                        email_subject = get_subject_for_report(email_body, "morning", trend_days)
-                        send_email_report(email_subject, email_body, report_type="morning")
-                    except Exception as email_err:
-                        print(f"[ERROR] 조간뉴스 이메일 발송 중 예외 발생: {email_err}")
+                    publish_report(
+                        owner, repo, gh_token, issue_no, github_body, email_body, "morning", trend_days
+                    )
+            else:
+                # 이미 게시된 조간의 이메일이 실패했다면 이메일만 재발송한다.
+                retry_unsent_report(
+                    owner, repo, gh_token, current_comments, "morning", issue_url, trend_days
+                )
         except Exception as e:
             debug_log(f"Gemini 동향 요약 생성 중 오류 발생: {e}")
     else:
@@ -312,15 +313,13 @@ def main() -> None:
                         hits=hits,
                         complaint_documents=cl_docs,
                     )
-                    create_comment(owner, repo, gh_token, issue_no, github_body)
-                    debug_log(f"Issue #{issue_no} 석간뉴스(당일 저녁) 댓글 업로드 완료")
-                    try:
-                        email_subject = get_subject_for_report(email_body, "evening")
-                        send_email_report(email_subject, email_body, report_type="evening")
-                    except Exception as email_err:
-                        print(f"[ERROR] 석간뉴스 이메일 발송 중 예외 발생: {email_err}")
+                    publish_report(
+                        owner, repo, gh_token, issue_no, github_body, email_body, "evening"
+                    )
             else:
-                debug_log("석간뉴스가 이미 당일 이슈에 존재하여 건너뜁니다.")
+                debug_log("석간뉴스가 이미 당일 이슈에 존재하여 생성을 건너뜁니다.")
+                # 이미 게시된 석간의 이메일이 실패했다면 이메일만 재발송한다.
+                retry_unsent_report(owner, repo, gh_token, fresh_comments, "evening", issue_url)
     except Exception as e:
         debug_log(f"석간뉴스(당일 저녁) 생성 중 오류: {e}")
 

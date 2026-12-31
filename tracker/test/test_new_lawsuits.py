@@ -20,6 +20,29 @@ class NewLawsuitsDatasetTest(unittest.TestCase):
         hit.update(overrides)
         return hit
 
+    def test_cutoff_follows_report_date_and_uses_latest_filing_per_docket(self):
+        body = build_new_lawsuits_section(
+            report_date="2026-12-01",
+            lookback_days=1,
+            hits=[
+                self._hit(docket_id=1, caseName="On Boundary", dateFiled="2026-11-30"),
+                self._hit(docket_id=1, caseName="On Boundary", dateFiled="2026-12-01"),
+                self._hit(docket_id=2, caseName="Too Old", dateFiled="2026-11-29"),
+                self._hit(docket_id=3, caseName="No Date", dateFiled=None),
+            ],
+        )
+        self.assertIn("총 1건", body)
+        self.assertIn("Date Filed: 2026-12-01", body)
+        self.assertNotIn("Too Old", body)
+        self.assertNotIn("No Date", body)
+
+    def test_only_copyright_nature_is_red(self):
+        red = "color:#d32f2f;font-weight:700;\">🔴 820 Copyright"
+        self.assertIn(red, build_new_lawsuits_section(hits=[self._hit()]))
+        other = build_new_lawsuits_section(hits=[self._hit(suitNature="850 Securities")])
+        self.assertIn("<b>850 Securities</b>", other)
+        self.assertNotIn("🔴 850", other)
+
     def test_named_dataset_and_complaint_allegation_are_rendered(self):
         body = build_new_lawsuits_section(
             lookback_days=3,

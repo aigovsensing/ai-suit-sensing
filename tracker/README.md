@@ -130,6 +130,12 @@ BM25 알고리즘을 활용한 로컬 텍스트 분석 및 Gemini API를 연동�
 
 > 발송 제어는 **2단계**입니다. 먼저 마스터 스위치 `ENABLE_EMAIL_SENDER=1`이 켜져 있어야 하며, 그 다음 각 타입 스위치(기본 활성, `0`일 때만 중단)로 개별 발송 여부를 조정합니다. 예를 들어 `ENABLE_EMAIL_SENDER=1`·`ENABLE_EMAIL_MORNING=0`이면 석간·통합 정리만 발송되고 조간은 발송되지 않습니다.
 
+#### 🔁 발송 실패 시 자동 재발송
+- 조간·석간은 이슈 댓글 끝의 숨김 태그(`<!-- report-email:morning:pending -->` → `sent`)로 발송 상태를 기록합니다.
+- 이메일이 실패하면 다음 예약 실행에서 **이미 게시된 댓글 내용 그대로 이메일만** 다시 보냅니다(Gemini 재호출 없음). 성공하면 `sent`로 바뀌어 중복 발송되지 않습니다.
+- 재발송은 당일 이슈가 열려 있는 동안 계속되며, 석간은 이슈가 닫힐 때 마지막으로 한 번 더 시도합니다.
+- 발송 스위치가 꺼진 상태로 게시된 리포트는 나중에 스위치를 켜도 재발송하지 않습니다.
+
 ### 1️⃣ Secrets 등록 (Settings → Secrets and variables → Actions)
 보안이 필요한 메일 비밀번호는 깃허브 **Secrets**에 등록하여 관리합니다.
 
@@ -213,6 +219,13 @@ BM25 알고리즘을 활용한 로컬 텍스트 분석 및 Gemini API를 연동�
 1. `pip install -r requirements.txt`
 2. `.env` 파일 설정 (GITHUB_OWNER, GITHUB_REPO, GITHUB_TOKEN, SLACK_WEBHOOK_URL, BM25_SEMANTIC_DEDUP=1 등)
 3. `python -m src.run`
+
+### 테스트
+네트워크나 Secret 없이 실행됩니다. `main` push와 PR마다 [`tests.yml`](../.github/workflows/tests.yml)이 tracker·analyzer·dashboard 테스트를 자동 실행합니다.
+
+```bash
+pip install pytest && python -m pytest -q test
+```
 
 ## 📊 비인가 데이터 학습 소송 감지 기준 (Detection Criteria)
 

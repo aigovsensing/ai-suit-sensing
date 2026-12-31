@@ -1,0 +1,48 @@
+name: tests
+
+# 네트워크·Secret 없이 도는 단위 테스트를 push(main)와 PR마다 실행한다.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: tracker
+            tests: test
+            requirements: requirements.txt
+          - project: analyzer
+            tests: tests
+            requirements: requirements.txt
+          - project: dashboard # 표준 라이브러리만 사용
+            tests: test
+            requirements: ""
+    name: ${{ matrix.project }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install pytest ${{ matrix.requirements && format('-r {0}', matrix.requirements) }}
+
+      - name: Run tests
+        run: python -m pytest -q ${{ matrix.tests }}

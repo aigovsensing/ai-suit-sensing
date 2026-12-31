@@ -256,6 +256,11 @@ def _is_report_type_enabled(report_type: str | None) -> bool:
     return os.environ.get(env_key, "1") != "0"
 
 
+def is_email_enabled(report_type: str | None) -> bool:
+    """마스터 스위치와 리포트 타입별 스위치가 모두 켜져 있는지 확인합니다."""
+    return os.environ.get("ENABLE_EMAIL_SENDER") == "1" and _is_report_type_enabled(report_type)
+
+
 def _clean_list(values) -> list:
     """문자열 리스트에서 공백 제거 + 빈 값 제외."""
     if not isinstance(values, list):
@@ -352,7 +357,7 @@ def _report_email_failure_to_github(report_type, subject, recipients, error) -> 
         debug_log(f"이메일 실패 GitHub 이슈 등록 실패(무시): {ge}")
 
 
-def send_email_report(subject: str, content: str, report_type: str | None = None) -> None:
+def send_email_report(subject: str, content: str, report_type: str | None = None) -> bool | None:
     """
     Gmail SMTP를 사용하여 email.json에 등록된 설정 및 수신자들로 이메일을 발송합니다.
     - Markdown → HTML 변환 후 multipart/alternative 형식으로 발송

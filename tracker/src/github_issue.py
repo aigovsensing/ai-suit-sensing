@@ -3,7 +3,6 @@ import re
 import requests
 from typing import Dict, List
 from .dedup import generate_consolidated_report
-from .email_sender import send_email_report, get_subject_for_report
 
 def _headers(token: str) -> Dict[str, str]:
     return {
@@ -70,9 +69,15 @@ def find_or_create_issue(owner: str, repo: str, token: str, title: str, label: s
     r2.raise_for_status()
     return int(r2.json()["number"])
 
-def create_comment(owner: str, repo: str, token: str, issue_number: int, body: str) -> None:
+def create_comment(owner: str, repo: str, token: str, issue_number: int, body: str) -> dict:
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
     r = requests.post(url, headers=_headers(token), json={"body": body}, timeout=20)
+    r.raise_for_status()
+    return r.json() or {}
+
+def update_comment(owner: str, repo: str, token: str, comment_id: int, body: str) -> None:
+    url = f"https://api.github.com/repos/{owner}/{repo}/issues/comments/{comment_id}"
+    r = requests.patch(url, headers=_headers(token), json={"body": body}, timeout=20)
     r.raise_for_status()
 
 def list_issues_by_label(owner: str, repo: str, token: str, label: str, state: str = "open", per_page: int = 50) -> list[dict]:
@@ -122,6 +127,12 @@ def close_other_daily_issues(owner: str, repo: str, token: str, label: str, base
                 if evening_already:
                     import sys
                     print(f"[INFO] 이슈 #{num}에 석간뉴스가 이미 존재하여 Close 시 재생성을 건너뜁니다.", file=sys.stderr)
+                    # 댓글은 게시됐지만 이메일이 실패한 석간이면, 닫기 전에 마지막으로 재발송한다.
+                    from .report_email import retry_unsent_report
+                    retry_unsent_report(
+                        owner, repo, token, comments, "evening",
+                        issue_url=f"https://github.com/{owner}/{repo}/issues/{num}",
+                    )
                 else:
                     from .dedup import get_consolidated_data
                     from .trend import generate_daily_report_from_data
@@ -149,14 +160,8 @@ def close_other_daily_issues(owner: str, repo: str, token: str, label: str, base
                             import sys
                             print(f"[ERROR] 리포트 조립 중 예외 발생: {news_err}", file=sys.stderr)
                             github_body = email_body = daily_summary
-                        create_comment(owner, repo, token, num, github_body)
-                        # 이메일 발송
-                        try:
-                            email_subject = get_subject_for_report(email_body, "evening")
-                            send_email_report(email_subject, email_body, report_type="evening")
-                        except Exception as email_err:
-                            import sys
-                            print(f"[ERROR] 석간뉴스 이메일 발송 중 예외 발생: {email_err}", file=sys.stderr)
+                        from .report_email import publish_report
+                        publish_report(owner, repo, token, num, github_body, email_body, "evening")
                 
                 # 3) 최종 종료 알림 (footer)
                 final_body = f"--- \n\n{footer}"
@@ -184,10 +189,24 @@ def comment_and_close_issue(owner: str, repo: str, token: str, issue_number: int
 # NEW: Issue 댓글 조회 (baseline 확보용)
 # =========================================================
 def list_comments(owner: str, repo: str, token: str, issue_number: int) -> list[dict]:
+    """이슈의 모든 댓글을 조회한다.
+
+    GitHub 기본값은 첫 30개뿐이라, 댓글이 많은 날에는 뒤쪽의 조간/석간·발송 완료 표시를
+    놓쳐 중복 발행·발송으로 이어질 수 있다. 끝까지 페이지를 넘겨 읽는다.
+    """
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
-    r = requests.get(url, headers=_headers(token), timeout=20)
-    r.raise_for_status()
-    return r.json() or []
+    comments: list[dict] = []
+    page = 1
+    while True:
+        r = requests.get(
+            url, headers=_headers(token), params={"per_page": 100, "page": page}, timeout=20
+        )
+        r.raise_for_status()
+        batch = r.json() or []
+        comments.extend(batch)
+        if len(batch) < 100:
+            return comments
+        page += 1
 
 
 

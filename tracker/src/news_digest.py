@@ -199,6 +199,41 @@ def _cluster_stats(clusters: List[_Cluster]) -> tuple[int, int]:
     return total, duplicates
 
 
+def _more_link(rest_count: int, rest_total: int, issue_url: str | None) -> str:
+    """이메일에서 '더보기' 접기 대신 보여줄 GitHub 이슈 안내 문구."""
+    if issue_url:
+        return (
+            f"> ▶ 이 외 **{rest_count}건**(중복 포함 {rest_total}건)이 더 있습니다. "
+            f"전체 목록은 [GitHub 이슈에서 보기 →]({issue_url}) 에서 확인하세요."
+        )
+    return (
+        f"> ▶ 이 외 **{rest_count}건**(중복 포함 {rest_total}건)이 더 있으며, "
+        "전체 목록은 GitHub 이슈에서 확인할 수 있습니다."
+    )
+
+
+_MORE_BLOCK_RE = re.compile(
+    r"<details>\s*<summary>더보기 \((\d+)개\)</summary>(.*?)</details>", re.DOTALL
+)
+
+
+def to_email_markdown(github_md: str, issue_url: str | None = None) -> str:
+    """이미 게시된 GitHub 댓글 본문을 이메일용으로 바꾼다('더보기' 접기 → 이슈 링크).
+
+    _render_category 의 GitHub 버전을 이메일 버전으로 되돌리는 변환이므로, 그쪽의
+    <details> 형식을 바꾸면 _MORE_BLOCK_RE 도 함께 바꿔야 한다.
+    """
+    def _replace(m: re.Match) -> str:
+        items = re.findall(r"<li>.*?</li>", m.group(2), re.DOTALL)
+        total = 0
+        for item in items:
+            dup = re.search(r"</a> 🔥 \(중복 (\d+)건\)", item)
+            total += int(dup.group(1)) if dup else 1
+        return _more_link(int(m.group(1)), total, issue_url)
+
+    return _MORE_BLOCK_RE.sub(_replace, github_md)
+
+
 def _render_category(
     header: str,
     clusters: List[_Cluster],
@@ -232,23 +267,13 @@ def _render_category(
             lines.append(f"{i}. [{_md_escape(rep.title)}]({rep.url}){badge}")
 
     if rest:
-        rest_total = sum(c.count for c in rest)
         if for_email:
             # ── 이메일 버전 ────────────────────────────────────────
             # Gmail(특히 안드로이드 앱)은 <details>/<summary> 접기를 지원하지 않아
             # 접힌 내용이 처음부터 모두 펼쳐져 보인다. 따라서 이메일에서는 상위
             # TOP_N 건만 노출하고, 나머지는 접기 대신 GitHub 이슈 링크로 안내한다.
             lines.append("")
-            if issue_url:
-                lines.append(
-                    f"> ▶ 이 외 **{len(rest)}건**(중복 포함 {rest_total}건)이 더 있습니다. "
-                    f"전체 목록은 [GitHub 이슈에서 보기 →]({issue_url}) 에서 확인하세요."
-                )
-            else:
-                lines.append(
-                    f"> ▶ 이 외 **{len(rest)}건**(중복 포함 {rest_total}건)이 더 있으며, "
-                    "전체 목록은 GitHub 이슈에서 확인할 수 있습니다."
-                )
+            lines.append(_more_link(len(rest), sum(c.count for c in rest), issue_url))
         else:
             # ── GitHub 버전 ────────────────────────────────────────
             # GitHub 이슈/데스크톱 이메일은 <details>를 지원하므로 접기로 노출.
