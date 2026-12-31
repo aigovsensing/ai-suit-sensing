@@ -58,7 +58,7 @@ jobs:
     steps:
       - name: Checkout
         if: github.event_name == 'workflow_run'
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -95,13 +95,13 @@ jobs:
       commit: ${{ steps.built.outputs.commit }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: main # workflow_run 시에도 최신 main 기준으로 빌드
           fetch-depth: 0 # /api/version 의 git 태그/커밋 정보를 위해 전체 히스토리
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -111,7 +111,7 @@ jobs:
       # 사전 생성된 Gemini 월간 보고서를 실행 간에 보존(변경분만 재생성 → 쿼터 절약)
       # 같은 키가 이미 있으면 저장되지 않으므로 실행마다 다른 키로 저장하고, 가장 최근 것을 복원한다.
       - name: Restore pre-generated reports cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: docs/api/report
           key: gemini-reports-${{ github.run_id }}-${{ github.run_attempt }}
