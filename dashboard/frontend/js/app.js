@@ -1331,8 +1331,8 @@ async function openDocModal(type) {
                                .replace(/{{COMMIT_HASH}}/g, appVersionData.commit)
                                .replace(/{{COMMIT_DATE}}/g, appVersionData.date);
             
-            // Add a link to Swagger if it's the API manual
-            if (type === 'api') {
+            // Swagger 는 서버로 실행할 때만 있다(GitHub Pages 에는 없음).
+            if (type === 'api' && !window.location.hostname.endsWith('github.io')) {
                 const tipTitle = lang === 'ko' ? '대화형 Swagger UI' : 'Interactive Swagger UI';
                 const tipText = lang === 'ko' ? '모든 API를 직접 테스트해 볼 수 있습니다' : 'You can test all APIs directly';
                 markdown = `> [!TIP]\n> **${tipTitle}**: ${tipText} [${window.location.origin}/docs](${window.location.origin}/docs)\n\n` + markdown;

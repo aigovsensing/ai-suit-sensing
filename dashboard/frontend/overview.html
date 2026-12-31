@@ -9,7 +9,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Nanum+Gothic:wght@400;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
 <style>
 /* ─────────── 메인 현황판 (라이트 테마, 의존성 없음) ─────────── */
 :root {
@@ -360,6 +359,8 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const safeUrl = s => /^https?:\/\//i.test(String(s || "").trim()) ? String(s).trim() : "";
 
 // 등록된 주소가 없는 미국 연방 사건은 사건번호로 CourtListener 를 검색하게 한다.
+/* 수집 시각(20261228_0752)은 날짜로 보여 준다. */
+const fmtUpdate = r => ((r.last_update || "").trim() || (r.result || "").trim()).replace(/^(\d{4})(\d{2})(\d{2})(_\d+)?$/, "$1-$2-$3");
 const caseLink = r => {
   if (safeUrl(r.url)) return safeUrl(r.url);
   const no = (String(r.case_no || "").match(/\b\d:\d{2}-[a-z]{2}-\d{3,5}\b/i) || [])[0];
@@ -670,7 +671,7 @@ function renderTable() {
   const shown = rows.slice(start, start + pageSize);
   document.getElementById("tbody").innerHTML = shown.map(r => {
     const [cls, txt] = BADGE[r._kind];
-    const upd = (r.last_update || "").trim() || (r.result || "").trim() || "—";
+    const upd = fmtUpdate(r) || "—";
     // system_id는 내부 시스템 식별자라 화면에 노출하지 않고, 법원 사건번호(소송번호)를 표기
     const caseNo = String(r.case_no || "").trim();
     return `<tr>
@@ -703,7 +704,7 @@ function exportData(kind) {
     title: "전체 소송 목록", filename: "ai-lawsuit-cases",
     headers: ["소송번호","소송명","원고","피고","국가","상태","소송제기일","최근 업데이트","URL"],
     rows: filteredCases().map(r => [r.case_no || "", r.case_name || "", r.plaintiff || "", r.defendant || "",
-      r.country || "", r.status || "", fmtDate(r._d) || r.file_date || "", r.last_update || r.result || "", r.url || ""])
+      r.country || "", r.status || "", fmtDate(r._d) || r.file_date || "", fmtUpdate(r), caseLink(r) || ""])
   };
 }
 function saveBlob(blob, filename) {
@@ -711,7 +712,7 @@ function saveBlob(blob, filename) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 async function exportBoard(kind, format) {
-  const data = exportData(kind), stamp = new Date().toISOString().slice(0,10), name = `${data.filename}-${stamp}`;
+  const data = exportData(kind), stamp = new Date().toLocaleDateString("sv-SE"), name = `${data.filename}-${stamp}`;
   try {
     if (format === "csv") {
       const quote = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -726,20 +727,25 @@ async function exportBoard(kind, format) {
     }
     if (format === "docx") {
       if (!window.docx) throw new Error("DOCX 모듈을 불러오지 못했습니다.");
-      const {Document, Packer, Paragraph, Table, TableCell, TableRow, TextRun, HeadingLevel} = window.docx;
+      const {Document, Packer, Paragraph, Table, TableCell, TableRow, TextRun, HeadingLevel, WidthType, PageOrientation} = window.docx;
       const makeRow = (row, header=false) => new TableRow({children:row.map(v => new TableCell({children:[new Paragraph({children:[new TextRun({text:String(v ?? ""), bold:header})]})]}))});
-      const doc = new Document({sections:[{children:[new Paragraph({text:data.title, heading:HeadingLevel.HEADING_1}),
-        new Paragraph(`내보낸 날짜: ${stamp} · ${data.rows.length}건`), new Table({rows:[makeRow(data.headers,true), ...data.rows.map(r=>makeRow(r))]})]}]});
+      const doc = new Document({sections:[{properties:{page:{size:{orientation:PageOrientation.LANDSCAPE}, margin:{top:720,right:720,bottom:720,left:720}}}, children:[new Paragraph({text:data.title, heading:HeadingLevel.HEADING_1}),
+        new Paragraph(`내보낸 날짜: ${stamp} · ${data.rows.length}건`), new Table({width:{size:100,type:WidthType.PERCENTAGE}, columnWidths:data.headers.map(() => Math.floor(15400 / data.headers.length)), rows:[makeRow(data.headers,true), ...data.rows.map(r=>makeRow(r))]})]}]});
       saveBlob(await Packer.toBlob(doc), name + ".docx"); return;
     }
-    if (!window.html2pdf) throw new Error("PDF 모듈을 불러오지 못했습니다.");
-    const box = document.createElement("div"); box.style.cssText = "background:#fff;color:#111;padding:20px;width:1120px;font-family:sans-serif";
-    const table = document.createElement("table"); table.style.cssText = "width:100%;border-collapse:collapse;font-size:10px";
-    const cell = (tag, value) => { const el=document.createElement(tag); el.textContent=String(value ?? ""); el.style.cssText="border:1px solid #bbb;padding:5px;vertical-align:top;word-break:break-word"; return el; };
-    const trh=document.createElement("tr"); data.headers.forEach(h=>trh.appendChild(cell("th",h))); table.appendChild(trh);
-    data.rows.forEach(row=>{const tr=document.createElement("tr");row.forEach(v=>tr.appendChild(cell("td",v)));table.appendChild(tr);});
-    const h=document.createElement("h1");h.textContent=data.title;h.style.fontSize="20px";box.append(h,table);document.body.appendChild(box);
-    await html2pdf().set({margin:7, filename:name+".pdf", image:{type:"jpeg",quality:.95}, html2canvas:{scale:1.5}, jsPDF:{unit:"mm",format:"a4",orientation:"landscape"}, pagebreak:{mode:["avoid-all","css","legacy"]}}).from(box).save(); box.remove();
+    // 이미지로 변환하는 방식은 행이 많으면 브라우저 한계를 넘어 모든 쪽이 비므로, 인쇄 화면에서 PDF로 저장하게 한다.
+    const win = window.open("", "_blank");
+    if (!win) throw new Error("팝업이 차단되었습니다. 이 사이트의 팝업을 허용해 주세요.");
+    const line = (tag, row) => `<tr>${row.map(v => `<${tag}>${esc(String(v ?? ""))}</${tag}>`).join("")}</tr>`;
+    win.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${esc(name)}</title><style>
+      @page{size:A4 landscape;margin:10mm} body{font:9px/1.4 'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;color:#111;margin:0}
+      h1{font-size:16px;margin:0 0 4px} p{margin:0 0 8px;color:#555} table{width:100%;border-collapse:collapse}
+      thead{display:table-header-group} tr{break-inside:avoid} th,td{border:1px solid #bbb;padding:4px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+      th{background:#eef2f7;white-space:nowrap} @media screen{body{padding:16px}} @media print{.tip{display:none}}</style></head>
+      <body><h1>${esc(data.title)}</h1><p>내보낸 날짜: ${stamp} · ${data.rows.length}건</p>
+      <p class="tip">인쇄 창에서 대상(프린터)을 <b>PDF로 저장</b>으로 선택하세요.</p>
+      <table><thead>${line("th", data.headers)}</thead><tbody>${data.rows.map(r => line("td", r)).join("")}</tbody></table></body></html>`);
+    win.document.close(); win.focus(); setTimeout(() => win.print(), 350);
   } catch (error) { alert(`파일 저장 실패: ${error.message}\n네트워크 연결 후 다시 시도해 주세요.`); }
 }
 /* 페이지 번호: 처음/현재±2/끝만 노출하고 사이는 …으로 축약 */
