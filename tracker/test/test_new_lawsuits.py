@@ -1,7 +1,8 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import os
 import unittest
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 from src import courtlistener
 from src.new_lawsuits import build_new_lawsuits_section
@@ -37,6 +38,15 @@ class NewLawsuitsDatasetTest(unittest.TestCase):
         self.assertIn("Date Filed: 2026-12-01", body)
         self.assertNotIn("Too Old", body)
         self.assertNotIn("No Date", body)
+
+    def test_past_report_date_widens_search_to_cover_boundary_day(self):
+        yesterday = datetime.now(ZoneInfo("Asia/Seoul")).date() - timedelta(days=1)
+        boundary = (yesterday - timedelta(days=6)).isoformat()
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"results": [self._hit(caseName="Boundary Day", dateFiled=boundary)]}
+        with patch.object(courtlistener.requests, "get", return_value=response):
+            body = build_new_lawsuits_section(report_date=yesterday.isoformat(), lookback_days=6)
+        self.assertIn("Boundary Day", body)
 
     def test_only_copyright_nature_is_red(self):
         red = "color:#d32f2f;font-weight:700;\">🔴 820 Copyright"

@@ -159,9 +159,19 @@ def build_new_lawsuits_section(
         lookback_days = _resolve_lookback(lookback_days)
         today = report_date or datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d")
 
+        today_kst = datetime.now(ZoneInfo("Asia/Seoul")).date()
+        try:
+            base_date = datetime.fromisoformat(today[:10]).date()
+        except Exception:
+            base_date = today_kst
+
         # 1) 검색 결과 확보 (run.py 결과 재사용 or 자체 질의)
         if hits is None:
-            hits, failed_queries = search_all_queries(COURTLISTENER_QUERIES, days=lookback_days)
+            # 자정 이후 전날 리포트를 만들 때, 검색(오늘 기준)이 경계일을 먼저 잘라내지 않도록 넓힌다.
+            days_since_report = max(0, (today_kst - base_date).days)
+            hits, failed_queries = search_all_queries(
+                COURTLISTENER_QUERIES, days=lookback_days + days_since_report
+            )
         total_queries = len(COURTLISTENER_QUERIES)
         notice = _failure_notice(failed_queries, total_queries)
 
@@ -169,10 +179,6 @@ def build_new_lawsuits_section(
         # cutoff 는 표기 날짜(report_date, KST)와 같은 기준일로 계산한다.
         # (UTC 오늘을 쓰면 조간 07:00 KST = UTC 전날 22:00 이라 기준일이 하루 밀려
         #  기간 밖 소송이 섞일 수 있다.)
-        try:
-            base_date = datetime.fromisoformat(today[:10]).date()
-        except Exception:
-            base_date = datetime.now(ZoneInfo("Asia/Seoul")).date()
         cutoff = base_date - timedelta(days=lookback_days)
         by_key: dict = {}
         for h in hits or []:

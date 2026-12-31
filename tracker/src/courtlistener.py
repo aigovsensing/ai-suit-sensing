@@ -5,7 +5,8 @@ import re
 import requests
 from dataclasses import dataclass
 from typing import List, Dict, Optional
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from .utils import debug_log
 from .pdf_text import extract_pdf_text
@@ -82,6 +83,11 @@ class CLCaseSummary:
 
 def _safe_str(x) -> str:
     return str(x).strip() if x is not None else ""
+
+def _cutoff_date(days: int, now: Optional[datetime] = None) -> date:
+    """조회 기간의 시작일. 리포트 날짜·신규 소송 섹션과 같은 KST 날짜를 기준으로 한다."""
+    now = now or datetime.now(ZoneInfo("Asia/Seoul"))
+    return now.astimezone(ZoneInfo("Asia/Seoul")).date() - timedelta(days=days)
 
 def _detect_complaint_type(desc: str) -> str:
     d = desc.lower()
@@ -354,8 +360,7 @@ def search_recent_documents(
     results = data.get("results") or []
     debug_log(f"search results raw count={len(results)}")    
     # 🔥 FIX: 날짜 기준 비교 (시간 제거)
-    today = datetime.now(timezone.utc).date()
-    cutoff = today - timedelta(days=days)
+    cutoff = _cutoff_date(days)
     debug_log(f"cutoff date={cutoff}")
 
     out = []
@@ -446,7 +451,7 @@ def build_case_summaries_from_hits(hits: List[dict]) -> List[CLCaseSummary]:
 
 def build_documents_from_docket_ids(docket_ids: List[int], days: int = 3) -> List[CLDocument]:
     hits = [{"docket_id": did} for did in docket_ids]
-    return build_complaint_documents_from_hits(hits)
+    return build_complaint_documents_from_hits(hits, days=days)
 
 def build_complaint_documents_from_hits(
     hits: List[dict],
@@ -457,8 +462,7 @@ def build_complaint_documents_from_hits(
     out = []
 
     # 🔥 FIX: 날짜 기준 비교 (시간 제거)
-    today = datetime.now(timezone.utc).date()
-    cutoff = today - timedelta(days=days)
+    cutoff = _cutoff_date(days)
 
     for hit in hits:
         did = _pick_docket_id(hit)
