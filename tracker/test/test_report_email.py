@@ -142,14 +142,15 @@ class CallSiteTest(unittest.TestCase):
             "DATASET_CATALOG_PATH": "",
         }
         empty = {name: MagicMock(return_value=[]) for name in (
-            "search_recent_documents", "build_complaint_documents_from_hits",
+            "build_complaint_documents_from_hits",
             "build_case_summaries_from_hits", "build_case_summaries_from_docket_numbers",
             "build_case_summaries_from_case_titles", "build_documents_from_docket_ids",
             "fetch_news", "load_known_cases", "build_lawsuits_from_news", "close_other_daily_issues",
         )}
         send, update, generate = MagicMock(return_value=True), MagicMock(), MagicMock()
         with patch.dict(os.environ, env), patch.multiple(
-            run, find_or_create_issue=MagicMock(return_value=1), create_comment=MagicMock(),
+            run, search_all_queries=MagicMock(return_value=([], 0)),
+            find_or_create_issue=MagicMock(return_value=1), create_comment=MagicMock(),
             list_comments=MagicMock(return_value=comments), post_to_slack=MagicMock(),
             generate_trend_summary=generate, **empty,
         ), patch.object(report_email, "send_email_report", send), \

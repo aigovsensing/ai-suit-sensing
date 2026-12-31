@@ -220,6 +220,9 @@ BM25 알고리즘을 활용한 로컬 텍스트 분석 및 Gemini API를 연동�
 2. `.env` 파일 설정 (GITHUB_OWNER, GITHUB_REPO, GITHUB_TOKEN, SLACK_WEBHOOK_URL, BM25_SEMANTIC_DEDUP=1 등)
 3. `python -m src.run`
 
+### CourtListener 조회 실패 표시
+"3. 신규 소송 제기 현황"은 조회 실패와 0건을 구분합니다. 검색이 모두 실패하면 "⚠️ 조회 실패", 일부만 실패하면 찾은 소송과 함께 "⚠️ 일부 조회 실패"를 표시합니다. 자주 보이면 `COURTLISTENER_TOKEN`과 호출 한도를 확인하세요.
+
 ### 테스트
 네트워크나 Secret 없이 실행됩니다. `main` push와 PR마다 [`tests.yml`](../.github/workflows/tests.yml)이 tracker·analyzer·dashboard 테스트를 자동 실행합니다.
 

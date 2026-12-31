@@ -14,7 +14,7 @@ from .slack import post_to_slack
 from .utils import debug_log, slugify_case_name
 from .dedup import apply_deduplication
 from .courtlistener import (
-    search_recent_documents,
+    search_all_queries,
     build_complaint_documents_from_hits,
     build_case_summaries_from_hits,
     build_case_summaries_from_docket_numbers,
@@ -55,10 +55,7 @@ def main() -> None:
     issue_label = os.environ.get("ISSUE_LABEL", "ai-lawsuit-monitor")
 
     # 1) CourtListener 검색
-    hits = []
-    for q in COURTLISTENER_QUERIES:
-        debug_log(f"Running CourtListener query: {q}")
-        hits.extend(search_recent_documents(q, days=lookback_days, max_results=20))
+    hits, failed_queries = search_all_queries(COURTLISTENER_QUERIES, days=lookback_days)
     
     # 중복 제거
     dedup = {}
@@ -244,6 +241,7 @@ def main() -> None:
                         cl_lookback_days=lookback_days,
                         issue_url=issue_url,
                         hits=hits,
+                        failed_queries=failed_queries,
                         complaint_documents=cl_docs,
                     )
                     publish_report(
@@ -311,6 +309,7 @@ def main() -> None:
                         cl_lookback_days=lookback_days,
                         issue_url=issue_url,
                         hits=hits,
+                        failed_queries=failed_queries,
                         complaint_documents=cl_docs,
                     )
                     publish_report(

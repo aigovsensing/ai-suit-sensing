@@ -13,10 +13,11 @@ class AssembleDigestTest(unittest.TestCase):
 
         with patch.object(digest_assembly, "collect_daily_news") as collect, \
                 patch.object(digest_assembly, "render_daily_news_section", side_effect=render), \
-                patch.object(digest_assembly, "build_new_lawsuits_section", return_value=values["suits"]), \
+                patch.object(digest_assembly, "build_new_lawsuits_section", return_value=values["suits"]) as suits, \
                 patch.object(digest_assembly, "build_dataset_status_section", return_value=values["status"]):
-            result = digest_assembly.assemble_digest("## 1. 요약", issue_url="URL", hits=[])
+            result = digest_assembly.assemble_digest("## 1. 요약", issue_url="URL", hits=[], failed_queries=2)
         collect.assert_called_once()
+        self.assertEqual(suits.call_args.kwargs["failed_queries"], 2)
         return result
 
     def test_section_order_and_email_variant(self):

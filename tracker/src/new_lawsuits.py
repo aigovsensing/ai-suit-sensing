@@ -25,8 +25,26 @@ from typing import List, Optional
 
 from .utils import debug_log
 from .queries import COURTLISTENER_QUERIES
-from .courtlistener import search_recent_documents, BASE
+from .courtlistener import search_all_queries, BASE
 from .complaint_parse import dataset_url, extract_dataset_allegation, extract_dataset_names
+
+
+_HEADER = "## 3. 신규 소송 제기 현황 (출처: courtlistener.com)"
+
+
+def _failure_notice(failed: int, total: int) -> str:
+    """조회 실패를 '신규 소송 0건'으로 오해하지 않도록 알리는 문구. 실패가 없으면 ""."""
+    if failed <= 0:
+        return ""
+    if failed >= total:
+        return (
+            f"> ⚠️ **조회 실패:** courtlistener.com 검색 {total}건이 모두 실패하여 신규 소송 여부를 "
+            "확인하지 못했습니다. **신규 소송이 0건이라는 뜻이 아닙니다.**"
+        )
+    return (
+        f"> ⚠️ **일부 조회 실패:** courtlistener.com 검색 {total}건 중 {failed}건이 실패하여 "
+        "누락된 신규 소송이 있을 수 있습니다."
+    )
 
 
 def _md_escape(text: str) -> str:
@@ -124,6 +142,7 @@ def build_new_lawsuits_section(
     report_date: Optional[str] = None,
     lookback_days: Optional[int] = None,
     hits: Optional[List[dict]] = None,
+    failed_queries: int = 0,
 ) -> str:
     """
     '신규 소송 제기 현황' 마크다운 섹션(## 3.)을 생성한다.
@@ -132,6 +151,9 @@ def build_new_lawsuits_section(
         report_date: 표기용 날짜(YYYY-MM-DD). 미지정 시 KST 오늘.
         lookback_days: 신규 판단 기간(일). 미지정 시 env LOOKBACK_DAYS(기본 6).
         hits: 재사용할 CourtListener 검색 결과. None 이면 자체 질의.
+        failed_queries: hits 를 얻을 때 실패한 쿼리 수. 자체 질의 시에는 직접 집계한다.
+
+    조회나 생성이 실패해도 섹션을 숨기지 않고, 실패 사실을 '0건'과 구분해 표시한다.
     """
     try:
         lookback_days = _resolve_lookback(lookback_days)
@@ -139,12 +161,9 @@ def build_new_lawsuits_section(
 
         # 1) 검색 결과 확보 (run.py 결과 재사용 or 자체 질의)
         if hits is None:
-            hits = []
-            for q in COURTLISTENER_QUERIES:
-                try:
-                    hits.extend(search_recent_documents(q, days=lookback_days, max_results=20))
-                except Exception as e:
-                    debug_log(f"[new_lawsuits] 검색 실패({q[:40]}...): {e}")
+            hits, failed_queries = search_all_queries(COURTLISTENER_QUERIES, days=lookback_days)
+        total_queries = len(COURTLISTENER_QUERIES)
+        notice = _failure_notice(failed_queries, total_queries)
 
         # 2) Date Filed 기준으로 '신규' 필터 + 도켓 단위 중복 제거
         # cutoff 는 표기 날짜(report_date, KST)와 같은 기준일로 계산한다.
@@ -175,17 +194,23 @@ def build_new_lawsuits_section(
 
         cases = sorted(by_key.values(), key=lambda x: x["_date_filed"], reverse=True)
 
-        header = "## 3. 신규 소송 제기 현황 (출처: courtlistener.com)"
         intro = (
             f"> courtlistener.com에서 **Date Filed(소장 접수일) 기준 최근 {lookback_days}일 이내** "
             "신규 접수된 'AI 학습데이터 저작권' 관련 소송입니다. (참고: 'Last Updated'가 아니라 "
             "'Date Filed' 값으로 신규 여부를 판단합니다.)"
         )
 
+        blocks = [_HEADER, intro]
+        if notice:
+            blocks.append(notice)
         if not cases:
-            return f"{header}\n\n{intro}\n\n_최근 {lookback_days}일 이내 신규 접수된 소송이 없습니다._"
+            # 모두 실패했다면 소송 유무를 알 수 없으므로 '없습니다'라고 쓰지 않는다.
+            if failed_queries < total_queries:
+                scope = "조회된 범위에서는 " if notice else ""
+                blocks.append(f"_{scope}최근 {lookback_days}일 이내 신규 접수된 소송이 없습니다._")
+            return "\n\n".join(blocks)
 
-        lines: List[str] = [header, "", intro, "", f"* **총 {len(cases)}건**", ""]
+        lines: List[str] = ["\n\n".join(blocks), "", f"* **총 {len(cases)}건**", ""]
         for i, c in enumerate(cases, 1):
             name = (c.get("caseName") or "미확인").strip()
             docket_no = (c.get("docketNumber") or "").strip()
@@ -212,5 +237,8 @@ def build_new_lawsuits_section(
 
         return "\n".join(lines)
     except Exception as e:
-        debug_log(f"[new_lawsuits] '신규 소송 제기 현황' 생성 실패: {e}")
-        return ""
+        print(f"[ERROR] '신규 소송 제기 현황' 생성 실패: {type(e).__name__}: {e}")
+        return (
+            f"{_HEADER}\n\n> ⚠️ **생성 실패:** 처리 중 오류가 발생하여 신규 소송 현황을 표시하지 "
+            "못했습니다. **신규 소송이 0건이라는 뜻이 아닙니다.**"
+        )

@@ -290,7 +290,33 @@ def _extract_first_pdf_from_docket_html(docket_id: int) -> str:
 # Search
 # =====================================================
 
-def search_recent_documents(query: str, days: int = 3, max_results: int = 50) -> List[dict]:
+class CourtListenerSearchError(RuntimeError):
+    """검색 요청 자체가 실패함(인증/서버 오류/타임아웃 등). '검색 결과 0건'과 구분한다."""
+
+
+def search_all_queries(
+    queries: List[str], days: int, max_results: int = 20
+) -> tuple[List[dict], int]:
+    """여러 쿼리를 검색해 (결과, 실패한 쿼리 수)를 반환한다. 일부가 실패해도 계속한다."""
+    hits: List[dict] = []
+    failed = 0
+    for q in queries:
+        debug_log(f"Running CourtListener query: {q}")
+        try:
+            hits.extend(
+                search_recent_documents(q, days=days, max_results=max_results, raise_on_error=True)
+            )
+        except Exception as e:
+            failed += 1
+            debug_log(f"CourtListener 검색 실패({q[:40]}...): {e}")
+    if failed:
+        print(f"[ERROR] CourtListener 검색 {len(queries)}건 중 {failed}건이 실패했습니다.")
+    return hits, failed
+
+
+def search_recent_documents(
+    query: str, days: int = 3, max_results: int = 50, raise_on_error: bool = False
+) -> List[dict]:
     debug_log(f"CourtListener 검색 중: '{query}'")
     debug_log(f"search_recent_documents query='{query}' days={days}")   
 
@@ -319,11 +345,13 @@ def search_recent_documents(query: str, days: int = 3, max_results: int = 50) ->
             "semantic": "true",          # 🔥 semantic=true 필수
         },        
     )
-    if not data:
-        debug_log("search_recent_documents: no data returned")        
+    if not isinstance(data, dict) or "results" not in data:
+        debug_log("search_recent_documents: no data returned")
+        if raise_on_error:
+            raise CourtListenerSearchError("CourtListener 검색 응답을 받지 못했습니다.")
         return []
 
-    results = data.get("results", [])
+    results = data.get("results") or []
     debug_log(f"search results raw count={len(results)}")    
     # 🔥 FIX: 날짜 기준 비교 (시간 제거)
     today = datetime.now(timezone.utc).date()

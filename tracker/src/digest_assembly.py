@@ -30,6 +30,7 @@ def assemble_digest(
     issue_url: Optional[str] = None,
     hits: Optional[List[dict]] = None,
     complaint_documents: Optional[Sequence[object]] = None,
+    failed_queries: int = 0,
 ) -> Tuple[str, str]:
     """
     (github_body, email_body) 튜플을 반환한다.
@@ -42,6 +43,7 @@ def assemble_digest(
         issue_url: 이메일 "2." 섹션에서 '전체 목록'을 안내할 GitHub 이슈 URL.
         hits: run.py 등이 이미 수행한 CourtListener 검색 결과. 있으면 재사용해 중복 호출 방지.
         complaint_documents: PDF에서 본문을 추출한 소장 문서. 데이터셋의 원문 근거로 사용.
+        failed_queries: hits 를 얻을 때 실패한 CourtListener 쿼리 수("3."에 조회 실패로 표시).
     """
     # 2. 뉴스 모니터링 — 한 번 수집 → GitHub/이메일 두 버전 렌더
     news_data = collect_daily_news(report_date=report_date)
@@ -50,7 +52,10 @@ def assemble_digest(
 
     # 3. 신규 소송 제기 현황 — GitHub/이메일 공통(접기 불필요)
     new_suits = build_new_lawsuits_section(
-        report_date=report_date, lookback_days=cl_lookback_days, hits=hits
+        report_date=report_date,
+        lookback_days=cl_lookback_days,
+        hits=hits,
+        failed_queries=failed_queries,
     )
 
     # 🧬 소송사건에 연관된 데이터셋 현황 — 가장 중요한 정보이므로 리포트 '제일 처음'에 배치.

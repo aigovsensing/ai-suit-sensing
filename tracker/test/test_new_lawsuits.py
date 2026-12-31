@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from src import courtlistener
 from src.new_lawsuits import build_new_lawsuits_section
+from src.queries import COURTLISTENER_QUERIES
 
 
 class NewLawsuitsDatasetTest(unittest.TestCase):
@@ -129,6 +131,54 @@ class NewLawsuitsDatasetTest(unittest.TestCase):
         )
 
         self.assertIn("🔴 Acme Archive Dataset", body)
+
+
+class LookupFailureTest(unittest.TestCase):
+    """HTTP 응답 수준에서, 조회 실패와 '0건'이 다르게 표시되는지 확인한다."""
+
+    HIT = {
+        "docket_id": 1, "caseName": "Found v. Case", "docketNumber": "1", "dateFiled": "2026-12-31",
+    }
+
+    def render(self, responses):
+        with patch.object(courtlistener.requests, "get", side_effect=responses):
+            return build_new_lawsuits_section(report_date="2026-12-31", lookback_days=3000)
+
+    @staticmethod
+    def response(status=200, results=()):
+        r = MagicMock(status_code=status, text="")
+        r.json.return_value = {"results": [dict(h) for h in results]}
+        return r
+
+    def test_zero_results_is_not_reported_as_failure(self):
+        body = self.render([self.response() for _ in COURTLISTENER_QUERIES])
+        self.assertIn("신규 접수된 소송이 없습니다", body)
+        self.assertNotIn("⚠️", body)
+
+    def test_total_failure_is_not_reported_as_zero(self):
+        errors = [self.response(401), self.response(429), self.response(503), TimeoutError(), self.response(500)]
+        self.assertEqual(len(errors), len(COURTLISTENER_QUERIES))
+        body = self.render(errors)
+        self.assertIn("⚠️ **조회 실패:**", body)
+        self.assertNotIn("소송이 없습니다", body)
+
+    def test_partial_failure_keeps_results_and_warns(self):
+        ok = len(COURTLISTENER_QUERIES) - 1
+        body = self.render([self.response(500)] + [self.response(results=[self.HIT])] * ok)
+        self.assertIn(f"{ok + 1}건 중 1건이 실패", body)
+        self.assertIn("Found v. Case", body)
+        body = self.render([self.response(500)] + [self.response()] * ok)
+        self.assertIn("조회된 범위에서는", body)
+
+    def test_failures_from_reused_hits_are_shown(self):
+        body = build_new_lawsuits_section(hits=[], failed_queries=len(COURTLISTENER_QUERIES))
+        self.assertIn("⚠️ **조회 실패:**", body)
+
+    def test_rendering_error_keeps_section_visible(self):
+        with patch("src.new_lawsuits._related_datasets", side_effect=ValueError("x")):
+            body = build_new_lawsuits_section(report_date="2026-12-31", lookback_days=1, hits=[self.HIT])
+        self.assertTrue(body.startswith("## 3. 신규 소송 제기 현황"))
+        self.assertIn("⚠️ **생성 실패:**", body)
 
 
 if __name__ == "__main__":
