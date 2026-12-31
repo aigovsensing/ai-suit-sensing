@@ -35,6 +35,12 @@ def changeset_markdown(changeset: Dict) -> str:
             )
         lines.append("")
 
+    unrelated = changeset.get("unrelated", [])
+    if unrelated:
+        lines += [f"<details><summary>AI 관련 단서가 없어 등록하지 않은 소송 {len(unrelated)}건</summary>", ""]
+        lines += [f"- {u['title']} ({u['docket'] or '번호 없음'})" for u in unrelated]
+        lines += ["", "</details>", ""]
+
     if ups:
         lines += ["### ✏️ 업데이트", ""]
         for p in ups:

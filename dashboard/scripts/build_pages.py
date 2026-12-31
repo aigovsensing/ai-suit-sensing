@@ -89,7 +89,8 @@ def load_risky_datasets(path=RISKY_DATASETS_CSV):
                 row[key] = json.loads(row.get(key) or "[]")
             except json.JSONDecodeError:
                 row[key] = []
-    return rows
+    # 근거도 연관 소송도 없는 항목은 문장을 잘못 읽어 생긴 이름이므로 화면에 내보내지 않는다.
+    return [row for row in rows if row["case_count"] or row["evidence_count"]]
 
 
 # ---------------------------------------------------------------------------

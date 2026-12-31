@@ -23,10 +23,12 @@ import yaml
 try:
     from . import csv_store as cs
     from . import ingest, extract, matcher, changeset as csmod, apply as applymod, report
+    from .relevance import ai_related
 except ImportError:  # python src/run.py 로 직접 실행 시
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from src import csv_store as cs
     from src import ingest, extract, matcher, changeset as csmod, apply as applymod, report
+    from src.relevance import ai_related
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)  # analyzer/
@@ -68,6 +70,18 @@ def _extract_all(chunks: list, cfg: dict) -> tuple:
             failed += 1
             print(f"::warning::이슈 분석 실패({i + 1}/{len(chunks)}): {exc}")
     return extracted, failed
+
+
+def _no_ai_evidence(record: dict, texts: list) -> bool:
+    """이슈에서 이 사건을 언급한 줄과 추출된 값 어디에도 AI 관련 단서가 없으면 True.
+
+    사건을 언급한 줄을 찾지 못하면 판단할 근거가 없으므로 False(등록 대상 유지)를 돌려준다.
+    """
+    if ai_related(*record.values()):
+        return False
+    keys = [k.lower() for k in (record.get(cs.COL_DOCKET), record.get(cs.COL_TITLE)) if (k or "").strip()]
+    lines = [line for text in texts for line in text.splitlines() if any(k in line.lower() for k in keys)]
+    return bool(lines) and not ai_related(*lines)
 
 
 def _resolve(p: str) -> str:
@@ -116,10 +130,10 @@ def cmd_analyze(args) -> int:
 
     # 2) 추출
     extracted, failed = _extract_all(texts, cfg)
-    return _finish_analyze(cfg, base, base_path, extracted, source_issue, args, failed, len(texts))
+    return _finish_analyze(cfg, base, base_path, extracted, source_issue, args, failed, texts)
 
 
-def _finish_analyze(cfg, base, base_path, extracted, source_issue, args, failed=0, total=0) -> int:
+def _finish_analyze(cfg, base, base_path, extracted, source_issue, args, failed=0, texts=()) -> int:
     """추출 이후 단계: 대조 → 제안 생성 → (옵션) 후보 CSV."""
     data_dir = _resolve(cfg["data_dir"])
     proposals_dir = _resolve(cfg["proposals_dir"])
@@ -136,10 +150,22 @@ def _finish_analyze(cfg, base, base_path, extracted, source_issue, args, failed=
     if skipped:
         print(f"::warning::필수값(사건명·국가)이 없는 레코드 {skipped}건을 제외했습니다.")
 
+    # CourtListener 검색에는 AI 와 무관한 소장도 섞여 나온다. 단서가 없는 신규 사건은 등록하지 않되,
+    # 사람이 확인할 수 있게 목록을 남긴다. 이미 등록된 사건의 업데이트는 그대로 둔다.
+    unrelated = [r for r in results if r.type == "NEW" and _no_ai_evidence(r.extracted, texts)]
+    results = [r for r in results if r not in unrelated]
+    if unrelated:
+        print(f"[i] AI 관련 단서가 없어 등록하지 않은 신규 소송 {len(unrelated)}건:")
+        for r in unrelated:
+            print(f"    - {r.extracted.get(cs.COL_TITLE)} ({r.extracted.get(cs.COL_DOCKET) or '번호 없음'})")
+
     # 4) 제안 생성
     changeset = csmod.build_changeset(
         results, source_issue=source_issue, base_csv=base_path, generated_at=_now_iso()
     )
+    changeset["unrelated"] = [
+        {"title": r.extracted.get(cs.COL_TITLE, ""), "docket": r.extracted.get(cs.COL_DOCKET, "")} for r in unrelated
+    ]
     stamp = _now_stamp()
     cs_path = os.path.join(proposals_dir, f"changeset_{stamp}.json")
     csmod.save_changeset(changeset, cs_path)
@@ -185,7 +211,8 @@ def _finish_analyze(cfg, base, base_path, extracted, source_issue, args, failed=
         "auto_merge_threshold": auto_threshold,
         "auto_merge": auto_merge,
         "failed_chunks": failed,
-        "total_chunks": total,
+        "total_chunks": len(texts),
+        "unrelated": len(unrelated),
     }
     with open(os.path.join(proposals_dir, "last_run.json"), "w", encoding="utf-8") as f:
         json.dump(last_run, f, ensure_ascii=False, indent=2)

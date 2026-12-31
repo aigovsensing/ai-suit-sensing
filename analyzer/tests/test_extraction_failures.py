@@ -108,7 +108,7 @@ def test_bad_records_do_not_block_good_ones(tmp_path):
     cfg = {**CFG, "data_dir": str(tmp_path), "proposals_dir": str(tmp_path)}
     good = extract._validate(dict(CASE))
     runmod._finish_analyze(cfg, base, "b", [good, {}, {cs.COL_TITLE: "국가 모름 v. X"}], "#1",
-                           argparse.Namespace(write_candidate=True), 1, 4)
+                           argparse.Namespace(write_candidate=True), 1, ["x"] * 4)
     last = json.loads((tmp_path / "last_run.json").read_text(encoding="utf-8"))
     assert (last["new"], last["failed_chunks"], last["total_chunks"]) == (1, 1, 4)
     assert [r[cs.COL_TITLE] for r in cs.load(last["candidate_csv"]).records] == ["Foo v. Bar AI"]
