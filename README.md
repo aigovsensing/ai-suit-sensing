@@ -88,7 +88,7 @@ flowchart LR
 | 🧪 **분석·제안** | [`analyzer.yml`](./.github/workflows/analyzer.yml) — 매일 KST 10:07 이슈 분석 → 변경 제안 PR 자동 생성 | 없음 |
 | ✅ **검토·반영** | 제안 PR 생성 직후 **인라인 자동 리뷰** + [`analyzer-pr-sweep.yml`](./.github/workflows/analyzer-pr-sweep.yml)(누락분 안전망). 일반 PR용 [`pr-autopilot.yml`](./.github/workflows/pr-autopilot.yml)은 GitHub가 공개 저장소에서 `pull_request_target`을 기본 차단해 현재 동작하지 않음 | 제안 PR은 없음 (기계 검증), 일반 PR은 직접 병합 |
 | 📊 **배포·시각화** | [`pages.yml`](./.github/workflows/pages.yml) — `main` push마다 GitHub Pages 자동 재빌드 / 운영 서버는 [`auto_pull.sh`](./dashboard/scripts/auto_pull.sh) cron(5분) | 없음 |
-| 🩺 **감시** | [`workflow-alert.yml`](./.github/workflows/workflow-alert.yml) — 자동 실행 실패 시 Slack 알림 / [`health-check.yml`](./.github/workflows/health-check.yml) — 매일 Gmail·CourtListener·Gemini 등 연결 점검 | 알림을 받으면 확인 |
+| 🩺 **감시** | [`workflow-alert.yml`](./.github/workflows/workflow-alert.yml) — 자동 실행 실패 시 Slack 알림 / [`health-check.yml`](./.github/workflows/health-check.yml) — 매일 Gmail·CourtListener·Gemini 등 연결 점검 / [`delivery-report.yml`](./.github/workflows/delivery-report.yml) — 매주 메일 정시 발송 현황 | 알림을 받으면 확인 |
 
 <details>
 <summary>왜 <b>인라인 + sweep</b> 이중 장치인가? (GitHub 트리거 제약 우회)</summary>
@@ -467,6 +467,7 @@ ai-suit-sensing/
 │   ├── report-scheduler.yml  # ⏰ 조간·석간·통합 정리를 목표 시각에 실행
 │   ├── workflow-alert.yml    # 🚨 자동 실행 실패 시 Slack 알림
 │   ├── health-check.yml      # 🩺 외부 연결·설정 점검 (매일/수동)
+│   ├── delivery-report.yml   # 📬 메일 정시 발송 주간 리포트
 │   ├── tests.yml             # 단위 테스트·워크플로 문법 검사 (push/PR)
 │   ├── analyzer.yml      # analyzer 제안 → PR 생성 (수동/스케줄)
 │   └── pages.yml         # dashboard → GitHub Pages 빌드·배포 (main push)

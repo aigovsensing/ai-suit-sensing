@@ -175,6 +175,15 @@ BM25 알고리즘을 활용한 로컬 텍스트 분석 및 Gemini API를 연동�
 }
 ```
 
+#### 🔒 수신자 주소를 공개하지 않으려면 (`EMAIL_CONFIG_JSON`)
+이 저장소는 공개되어 있어 `email.json`의 주소도 누구나 볼 수 있습니다. 주소를 숨기려면:
+
+1. **Settings → Secrets and variables → Actions → New repository secret**에서 이름을 `EMAIL_CONFIG_JSON`으로 하고, `email.json`의 내용 전체를 값으로 붙여넣습니다.
+2. [`health-check`](../.github/workflows/health-check.yml)를 수동 실행해 "이메일 설정" 항목에 `(Secret)`이 표시되는지 확인합니다.
+3. `email.json`의 주소를 예시 주소로 바꿉니다. (이전 커밋에는 주소가 남아 있습니다.)
+
+Secret이 있으면 파일보다 우선합니다. 값이 잘못됐으면 경고를 남기고 `email.json`을 사용하므로, 3번은 2번을 확인한 뒤에 하세요.
+
 #### ⚙️ email.json 설정 필드 설명
 | Field | 필수여부 | 기본값(Default) | 설명 |
 | --- | --- | --- | --- |
@@ -221,6 +230,7 @@ BM25 알고리즘을 활용한 로컬 텍스트 분석 및 Gemini API를 연동�
 ### 운영 점검과 실패 알림
 - **점검**: `Actions` → [`health-check`](../.github/workflows/health-check.yml) → **Run workflow**. Gmail 로그인, CourtListener, Google 뉴스, Gemini 모델, Slack 설정을 확인해 실행 화면에 표로 보여줍니다. 메일은 보내지 않으며 매일 새벽에도 자동 실행됩니다. Slack 전송까지 확인하려면 `send_slack_test`를 켜세요.
 - **실패 알림**: 자동 실행이 실패하거나 시간 제한을 넘기면 [`workflow-alert`](../.github/workflows/workflow-alert.yml)가 로그 링크를 Slack으로 보냅니다. 같은 실패가 이어지면 연속 1·3회째와 10회마다만 알립니다.
+- **주간 리포트**: 매주 월요일 [`delivery-report`](../.github/workflows/delivery-report.yml)가 지난 7일간 조간·석간·통합 정리의 정시 발송 횟수를 Slack으로 보내고, 날짜별 발송 시각을 실행 화면에 표로 보여줍니다. 수동 실행하면 최대 30일까지 볼 수 있습니다.
 - **실행 요약**: `lawsuit-monitor` 실행 화면에서 수집 건수, 새 소식, 이슈 링크를 바로 볼 수 있습니다.
 - **재시도**: GitHub·CourtListener·뉴스·Gmail 접속의 일시적인 오류는 자동으로 재시도합니다. 중복될 수 있는 댓글 등록과 메일 전송 자체는 재시도하지 않습니다.
 

@@ -1,0 +1,54 @@
+name: delivery-report
+
+# 지난 7일간 조간·석간·통합 정리 메일이 제시간에 발송됐는지 Slack 으로 알리고, 날짜별 발송
+# 시각을 실행 화면에 표로 보여준다(tracker/src/delivery_report.py).
+on:
+  schedule:
+    - cron: "35 0 * * 1" # 월요일 KST 09:35
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "조회할 일수(1~30)"
+        type: number
+        default: 7
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tracker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Report delivery times
+        env:
+          GITHUB_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPO: ${{ github.event.repository.name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          REPORT_DAYS: ${{ inputs.days || '7' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ISSUE_TITLE_BASE: "AI학습데이터 저작권 소송 모니터링"
+          ISSUE_LABEL: "ai-lawsuit-monitor"
+          MORNING_REPORT_HOUR: ${{ vars.MORNING_REPORT_HOUR || '7' }}
+          EVENING_REPORT_HOUR: ${{ vars.EVENING_REPORT_HOUR || '21' }}
+          ENABLE_EMAIL_SENDER: ${{ vars.ENABLE_EMAIL_SENDER || '0' }}
+          ENABLE_EMAIL_MORNING: ${{ vars.ENABLE_EMAIL_MORNING || '1' }}
+          ENABLE_EMAIL_EVENING: ${{ vars.ENABLE_EMAIL_EVENING || '1' }}
+          ENABLE_EMAIL_CONSOLIDATED: ${{ vars.ENABLE_EMAIL_CONSOLIDATED || '1' }}
+        run: python -m src.delivery_report

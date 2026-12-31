@@ -140,3 +140,21 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+      # 배포가 성공해도 화면이나 데이터가 비어 있을 수 있어, 실제 주소에서 확인한다.
+      - name: Verify deployed site
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS --max-time 30 -o /dev/null "${SITE}" \
+              && COUNT=$(curl -fsS --max-time 60 "${SITE}api/cases.json" | jq -e '.data | length | select(. > 0)'); then
+              echo "대시보드 정상: 사건 ${COUNT}건"
+              echo "🌐 [대시보드](${SITE}) 정상 — 사건 ${COUNT}건" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "확인 실패($attempt/5)"
+            sleep 15
+          done
+          echo "::error::배포된 대시보드가 열리지 않거나 사건 데이터가 비어 있습니다."
+          exit 1

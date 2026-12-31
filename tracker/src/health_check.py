@@ -5,7 +5,6 @@ from __future__ import annotations
 메일을 보내거나 이슈·데이터를 바꾸지 않는다. 필수 항목이 실패하면 종료 코드 1을 반환하고,
 workflow-alert.yml 이 Slack 으로 알린다. 공개 로그이므로 이메일 주소 등은 출력하지 않는다.
 """
-import json
 import os
 import smtplib
 import sys
@@ -14,17 +13,12 @@ from typing import Callable, List, Tuple
 
 import requests
 
-from .email_sender import is_email_enabled, _mask_secret, _resolve_receivers
+from .email_sender import _mask_secret, _resolve_receivers, is_email_enabled, load_email_config
 from .utils import write_step_summary
 
 OK, FAIL, SKIP, WARN = "✅ 정상", "❌ 실패", "➖ 사용 안 함", "⚠️ 주의"
 REPORT_TYPES = ("morning", "evening", "consolidated")
 Result = Tuple[str, str]
-
-
-def _email_config() -> dict:
-    with open(os.path.join("data", "email.json"), encoding="utf-8") as f:
-        return json.load(f)
 
 
 def _enabled_reports() -> List[str]:
@@ -35,13 +29,16 @@ def check_email_config() -> Result:
     enabled = _enabled_reports()
     if not enabled:
         return SKIP, "이메일 발송이 꺼져 있습니다"
-    config = _email_config()
+    config, source = load_email_config()
     if not config.get("sender"):
-        return FAIL, "email.json 에 발신자(sender)가 없습니다"
+        return FAIL, "발신자(sender)가 없습니다"
     empty = [t for t in enabled if not _resolve_receivers(config, t)]
     if empty:
         return FAIL, f"수신자가 없는 리포트: {', '.join(empty)}"
-    return OK, ", ".join(f"{t} {len(_resolve_receivers(config, t))}명" for t in enabled)
+    counts = ", ".join(f"{t} {len(_resolve_receivers(config, t))}명" for t in enabled)
+    if os.environ.get("EMAIL_CONFIG_JSON") and source != "secret":
+        return WARN, f"EMAIL_CONFIG_JSON 값이 잘못되어 email.json 을 사용 중 ({counts})"
+    return OK, f"{counts} ({'Secret' if source == 'secret' else 'email.json'})"
 
 
 def check_gmail_login() -> Result:
@@ -50,7 +47,7 @@ def check_gmail_login() -> Result:
     password = os.environ.get("GMAIL_APP_PASSWORD")
     if not password:
         return FAIL, "GMAIL_APP_PASSWORD 가 없습니다"
-    config = _email_config()
+    config, _ = load_email_config()
     with smtplib.SMTP(config.get("smtp_host", "smtp.gmail.com"), config.get("smtp_port", 587), timeout=20) as s:
         s.starttls()
         s.login(config["sender"], password)

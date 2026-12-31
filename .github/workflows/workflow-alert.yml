@@ -12,6 +12,7 @@ on:
       - "analyzer PR sweep (review & merge/close)"
       - deploy-dashboard-pages
       - health-check
+      - delivery-report
       - tests
     types: [completed]
     branches: [main]

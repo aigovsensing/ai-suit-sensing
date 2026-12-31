@@ -97,6 +97,8 @@ jobs:
           DAILY_NEWS_LOOKBACK_DAYS: ${{ vars.DAILY_NEWS_LOOKBACK_DAYS }}
           # 이메일 발송용 Gmail 앱 비밀번호 (Secret).
           # 신규 이름 GMAIL_APP_PASSWORD 우선, 구 이름(SMTP_PASS/SMTP_PASSWORD)은 전환기 폴백.
+          # (선택) email.json 과 같은 형식. 있으면 파일보다 우선한다.
+          EMAIL_CONFIG_JSON: ${{ secrets.EMAIL_CONFIG_JSON }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD || secrets.SMTP_PASS || secrets.SMTP_PASSWORD }}
         run: |
           python -m src.run

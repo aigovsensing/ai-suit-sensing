@@ -205,6 +205,20 @@ def _allowed_merge_method(gh: "GitHub") -> str:
     return "merge"
 
 
+def _delete_merged_branch(gh: "GitHub", pr: dict[str, Any], repo: str) -> None:
+    """병합된 제안 브랜치를 지운다(그대로 두면 매일 하나씩 쌓인다). 실패해도 검토 결과에는 영향이 없다.
+
+    거절된 제안은 내용이 main 에 없으므로 브랜치를 남겨 둔다.
+    """
+    head = pr["head"]
+    if not head["ref"].startswith("analyzer/") or (head.get("repo") or {}).get("full_name") != repo:
+        return
+    try:
+        gh.request("DELETE", f"/git/refs/heads/{head['ref']}")
+    except (RuntimeError, OSError) as exc:
+        print(f"브랜치 {head['ref']} 삭제 실패(무시): {exc}")
+
+
 def _review_pr_object(pr: dict[str, Any], repo: str, token: str, gh: GitHub | None = None) -> ReviewResult:
     """Validate one PR object (as returned by the GitHub API) and act on it.
 
@@ -244,6 +258,7 @@ def _review_pr_object(pr: dict[str, Any], repo: str, token: str, gh: GitHub | No
         if method in ("squash", "merge"):
             payload["commit_title"] = f"data: auto-accept lawsuit dataset proposal #{number}"
         gh.request("PUT", f"/pulls/{number}/merge", payload)
+        _delete_merged_branch(gh, pr, repo)
     else:
         gh.request("PATCH", f"/pulls/{number}", {"state": "closed"})
     return result

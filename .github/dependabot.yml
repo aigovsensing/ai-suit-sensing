@@ -1,0 +1,10 @@
+# GitHub Actions 버전 업데이트를 매월 PR 하나로 제안한다(자동 병합하지 않음).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

@@ -15,6 +15,7 @@ from __future__ import annotations
 재발송하지 않는다.
 """
 import time
+from datetime import datetime
 from typing import List, Optional
 
 from .email_sender import get_subject_for_report, is_email_enabled, send_email_report
@@ -51,6 +52,21 @@ def delivery_state(comments: List[dict], report_type: str) -> str:
         if any(b.endswith(_tag(report_type, state)) for b in bodies):
             return state
     return "missing"
+
+
+def delivered_at(comments: List[dict], report_type: str) -> Optional[datetime]:
+    """이메일 발송을 완료한 시각(발송 기록을 남긴 시각). 기록이 없으면 None."""
+    for comment in comments or []:
+        body = (comment.get("body") or "").rstrip()
+        if not _is_trusted_author(comment):
+            continue
+        if report_type == "consolidated":
+            stamp = comment.get("created_at") if CONSOLIDATED_MARKER in body else None
+        else:
+            stamp = comment.get("updated_at") if body.endswith(_tag(report_type, "sent")) else None
+        if stamp:
+            return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    return None
 
 
 def _mark_sent(

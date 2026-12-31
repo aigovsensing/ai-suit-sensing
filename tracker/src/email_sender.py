@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import smtplib
 import time
 from datetime import datetime
@@ -7,7 +8,7 @@ from zoneinfo import ZoneInfo
 import markdown as md_lib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from .utils import debug_log
+from .utils import debug_log, log_warning
 
 # ─────────────────────────────────────────────
 # HTML 이메일 템플릿 (인라인 CSS 스타일 포함)
@@ -269,6 +270,30 @@ def _clean_list(values) -> list:
     return [v.strip() for v in values if isinstance(v, str) and v.strip()]
 
 
+def load_email_config() -> tuple[dict, str]:
+    """
+    이메일 설정과 그 출처("secret"/"file")를 반환한다. 형식은 어느 쪽이든 email.json 과 같다.
+
+    EMAIL_CONFIG_JSON(Secret)이 있으면 우선 사용한다. 공개 저장소에 수신자 주소를 올리지 않기
+    위함이다. 값이 잘못됐으면 메일이 끊기지 않도록 data/email.json 을 대신 사용한다.
+    """
+    raw = (os.environ.get("EMAIL_CONFIG_JSON") or "").strip()
+    if raw:
+        try:
+            config = json.loads(raw)
+            if isinstance(config, dict) and config.get("sender"):
+                return config, "secret"
+            problem = "sender 가 없습니다"
+        except ValueError:
+            problem = "JSON 형식이 아닙니다"
+        log_warning(f"EMAIL_CONFIG_JSON 의 값이 잘못되어({problem}) data/email.json 을 사용합니다.")
+    with open(os.path.join("data", "email.json"), encoding="utf-8") as f:
+        config = json.load(f)
+    if not isinstance(config, dict):
+        raise ValueError("email.json 의 최상위 값은 객체여야 합니다")
+    return config, "file"
+
+
 def _resolve_receivers(config: dict, report_type: str | None) -> list:
     """
     리포트 종류(morning/evening/consolidated)별 수신자 목록을 결정합니다. (합집합 방식)
@@ -301,13 +326,13 @@ def _resolve_receivers(config: dict, report_type: str | None) -> list:
 
 
 def _mask_secret(text) -> str:
-    """오류 메시지에 앱 비밀번호가 섞여 노출되지 않도록 마스킹하고 길이를 제한한다."""
+    """오류 메시지에 앱 비밀번호나 이메일 주소가 노출되지 않도록 가리고 길이를 제한한다."""
     out = str(text or "")
     for key in ("GMAIL_APP_PASSWORD", "SMTP_PASS", "SMTP_PASSWORD"):
         val = os.environ.get(key)
         if val and val in out:
             out = out.replace(val, "***")
-    return out[:1500]
+    return re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "(주소 숨김)", out)[:1500]
 
 
 def _connect_smtp(host: str, port: int, sender: str, password: str, attempts: int = 3) -> smtplib.SMTP:
@@ -368,7 +393,7 @@ def _report_email_failure_to_github(report_type, subject, recipients, error) -> 
             f"- **발생 시각**: {ts}\n"
             f"- **리포트 종류**: {report_type or '(미지정)'}\n"
             f"- **제목**: {subject or '(없음)'}\n"
-            f"- **수신자({len(recips)}명)**: {', '.join(recips) if recips else '(미확인)'}\n"
+            f"- **수신자({len(recips)}명)**: 공개 이슈이므로 주소는 표시하지 않음\n"
             f"- **사용한 비밀번호 시크릿**: `{pw_source}`\n"
             f"- **오류 내용**:\n\n```\n{_mask_secret(error)}\n```\n\n"
             "> 🔑 Gmail SMTP 인증 실패라면 `GMAIL_APP_PASSWORD` 시크릿(16자리 앱 비밀번호)의 "
@@ -403,18 +428,10 @@ def send_email_report(subject: str, content: str, report_type: str | None = None
         debug_log(f"'{report_type}' 타입 이메일 전송이 비활성화 상태입니다. ({env_key}=0)")
         return
 
-    # 설정 파일(email.json) 정보 읽기
-    email_json_path = os.path.join("data", "email.json")
-    config = {}
-    if os.path.exists(email_json_path):
-        try:
-            with open(email_json_path, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        except Exception as e:
-            print(f"[ERROR] 이메일 설정 파일(email.json) 파싱 실패: {e}")
-            return
-    else:
-        print(f"[ERROR] 이메일 설정 파일이 존재하지 않습니다: {email_json_path}")
+    try:
+        config, _ = load_email_config()
+    except (OSError, ValueError) as e:
+        print(f"[ERROR] 이메일 설정을 읽지 못했습니다: {e}")
         return
 
     # 설정 파일 값 추출 (기본값 설정)
@@ -448,7 +465,7 @@ def send_email_report(subject: str, content: str, report_type: str | None = None
         _report_email_failure_to_github(report_type, subject, clean_receivers, msg)
         return
 
-    debug_log(f"이메일 발송 작업을 시작합니다. (타입: {report_type}, 수신인: {clean_receivers})")
+    debug_log(f"이메일 발송 작업을 시작합니다. (타입: {report_type}, 수신인: {len(clean_receivers)}명)")
 
     # ── HTML 변환 ──────────────────────────────────────────────
     title_line = _extract_title_line(subject, content)
@@ -475,12 +492,12 @@ def send_email_report(subject: str, content: str, report_type: str | None = None
     try:
         debug_log(f"SMTP 서버 연결 중: {smtp_host}:{smtp_port}")
         with _connect_smtp(smtp_host, smtp_port, sender, smtp_password) as server:
-            debug_log(f"이메일 일괄 전송 요청 중: {clean_receivers} (제목: {subject})")
+            debug_log(f"이메일 일괄 전송 요청 중: {len(clean_receivers)}명 (제목: {subject})")
             server.sendmail(sender, clean_receivers, msg.as_string())
-            debug_log(f"이메일 전송 성공: {clean_receivers}")
+            debug_log(f"이메일 전송 성공: {len(clean_receivers)}명")
         return True  # 실제 발송 성공 시에만 True (호출부의 멱등 마커 등에 사용)
     except Exception as e:
-        print(f"[ERROR] 이메일 전송 중 SMTP 서버 오류 발생: {e}")
+        print(f"[ERROR] 이메일 전송 중 SMTP 서버 오류 발생: {_mask_secret(e)}")
         _report_email_failure_to_github(
             report_type, subject, clean_receivers, f"{type(e).__name__}: {e}"
         )

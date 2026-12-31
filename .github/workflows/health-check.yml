@@ -48,6 +48,8 @@ jobs:
           SEND_SLACK_TEST: ${{ inputs.send_slack_test }}
           COURTLISTENER_TOKEN: ${{ secrets.COURTLISTENER_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # (선택) email.json 과 같은 형식. 있으면 파일보다 우선한다.
+          EMAIL_CONFIG_JSON: ${{ secrets.EMAIL_CONFIG_JSON }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD || secrets.SMTP_PASS || secrets.SMTP_PASSWORD }}
           ISSUE_LABEL: "ai-lawsuit-monitor"
           ENABLE_EMAIL_SENDER: ${{ vars.ENABLE_EMAIL_SENDER || '0' }}

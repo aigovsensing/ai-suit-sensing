@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src import csv_store as cs
-from src.pr_review import validate_proposal
+from src.pr_review import _delete_merged_branch, validate_proposal
 
 
 STAMP = "20260903_0539"
@@ -123,3 +123,32 @@ def test_rejects_new_record_without_country(tmp_path):
     )
     assert not result.accepted
     assert any("필수값" in reason for reason in result.reasons)
+
+
+class FakeGitHub:
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+
+    def request(self, method, path, payload=None):
+        self.calls.append((method, path))
+        if self.fail:
+            raise RuntimeError("422")
+
+
+def _pr(ref, repo="o/r"):
+    return {"head": {"ref": ref, "repo": {"full_name": repo}}}
+
+
+def test_only_own_analyzer_branches_are_deleted_after_merge():
+    gh = FakeGitHub()
+    _delete_merged_branch(gh, _pr(f"analyzer/{STAMP}"), "o/r")
+    assert gh.calls == [("DELETE", f"/git/refs/heads/analyzer/{STAMP}")]
+
+    gh = FakeGitHub()
+    for pr in (_pr("main"), _pr("work"), _pr("analyzer/x", repo="fork/r"), {"head": {"ref": "analyzer/x", "repo": None}}):
+        _delete_merged_branch(gh, pr, "o/r")
+    assert gh.calls == []
+
+
+def test_branch_deletion_failure_is_ignored():
+    _delete_merged_branch(FakeGitHub(fail=True), _pr(f"analyzer/{STAMP}"), "o/r")
