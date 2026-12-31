@@ -1,6 +1,6 @@
 name: report-scheduler
 # 실행 이름으로 슬롯을 구분한다(report_scheduler.py resolve_slot). 형식을 바꾸지 말 것.
-run-name: ${{ github.event.schedule || inputs.slot }}
+run-name: ${{ github.event.schedule || inputs.slot || format('auto {0}', github.event.workflow_run.updated_at || github.event.head_commit.timestamp) }}
 
 # 조간 07:00 / 석간 21:00 / 통합 정리 23:00 (KST)에 맞춰 발송 워크플로를 실행한다.
 #
@@ -24,6 +24,20 @@ on:
     - cron: "8 10 * * *"  # KST 19:08
     - cron: "38 11 * * *" # KST 20:38
     - cron: "58 12 * * *" # KST 21:58
+  # cron 이 전부 늦어도 시작할 수 있도록, 다른 워크플로가 끝날 때 가장 가까운 슬롯을 맡는다.
+  # 맡을 슬롯이 없거나 이미 대기 중인 실행이 있으면 바로 끝난다.
+  workflow_run:
+    workflows:
+      - lawsuit-monitor
+      - analyzer
+      - "analyzer PR sweep (review & merge/close)"
+    types: [completed]
+  # 스케줄러를 고쳐 배포하면 바로 다음 슬롯부터 적용한다.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/report-scheduler.yml"
+      - "tracker/src/report_scheduler.py"
   workflow_dispatch:
     inputs:
       slot:
@@ -55,7 +69,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           GITHUB_TOKEN: ${{ github.token }}
-          RUN_TITLE: ${{ github.event.schedule || inputs.slot }}
+          RUN_TITLE: ${{ github.event.schedule || inputs.slot || format('auto {0}', github.event.workflow_run.updated_at || github.event.head_commit.timestamp) }}
           TARGET_REF: ${{ github.event.repository.default_branch }}
           MORNING_REPORT_HOUR: ${{ vars.MORNING_REPORT_HOUR || '7' }}
           EVENING_REPORT_HOUR: ${{ vars.EVENING_REPORT_HOUR || '21' }}

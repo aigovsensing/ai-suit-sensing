@@ -6,7 +6,8 @@ GitHub Actions 예약 실행은 몇 시간씩 늦거나 누락되기도 해서, 
 만으로는 석간(21시)이 다음 날 새벽에 나가는 일이 잦았다. 그래서 목표보다 몇 시간 일찍
 시작해 목표 시각까지 기다린 뒤, 실제 발송 워크플로를 workflow_dispatch 로 실행한다.
 
-슬롯마다 cron 을 여러 개 두어 일부가 누락돼도 나머지가 맡는다.
+슬롯마다 cron 을 여러 개 두어 일부가 누락돼도 나머지가 맡는다. cron 이 전부 늦을 때를
+대비해 다른 워크플로가 끝날 때와 스케줄러가 새로 배포될 때도 시작한다('auto' 실행).
   - 같은 슬롯을 기다리는 앞선 실행이 있으면 바로 종료한다(러너를 중복 점유하지 않음).
   - 목표 시각 이후 대상 워크플로가 이미 실행됐으면 다시 실행하지 않는다.
 
@@ -56,9 +57,28 @@ MAX_LATE = timedelta(hours=10)             # 이보다 늦었으면 그날 슬�
 
 
 def resolve_slot(run_title: str) -> Optional[str]:
-    """실행 이름(cron 문자열 또는 수동 실행 시 슬롯 이름)에서 슬롯을 찾는다."""
+    """
+    실행 이름에서 슬롯을 찾는다.
+
+    실행 이름은 cron 문자열, 슬롯 이름(수동 실행), 또는 "auto <시각>" 이다. auto 는 그 시각
+    이후 가장 가까운 슬롯을 맡는다. 시각이 이름에 있어 다른 실행도 같은 슬롯으로 해석한다.
+    """
     title = (run_title or "").strip()
+    if title.startswith("auto "):
+        try:
+            started = datetime.fromisoformat(title[5:].strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return next_slot(started) if started.tzinfo else None
     return title if title in SLOTS else CRON_SLOTS.get(title)
+
+
+def next_slot(now: datetime) -> Optional[str]:
+    """지금부터 기다릴 수 있는 가장 가까운 슬롯. 없으면 None."""
+    now = now.astimezone(KST)
+    targets = {slot: pick_target(now, target_hour(slot)) for slot in SLOTS}
+    upcoming = {slot: target for slot, target in targets.items() if target and target > now}
+    return min(upcoming, key=upcoming.get) if upcoming else None
 
 
 def target_hour(slot: str) -> int:
@@ -172,6 +192,9 @@ def run_slot(
 def main() -> int:
     title = os.environ.get("RUN_TITLE") or ""
     slot = resolve_slot(title)
+    if slot is None and title.startswith("auto "):
+        print("지금부터 기다릴 리포트가 없어 종료합니다.")
+        return 0
     if slot is None:
         print(f"[ERROR] 슬롯을 알 수 없습니다: {title!r}")
         return 1

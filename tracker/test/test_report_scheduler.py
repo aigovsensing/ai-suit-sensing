@@ -86,6 +86,33 @@ class SchedulerTest(unittest.TestCase):
         ):
             self.assertEqual(FakeWorld("2026-12-31T17:05", runs).run("evening"), expected)
 
+    def test_auto_run_takes_nearest_upcoming_slot(self):
+        for started, slot in (
+            ("2026-12-31T10:40:00Z", "evening"),             # KST 19:40
+            ("2026-12-31T19:40:00+09:00", "evening"),
+            ("2026-12-31T12:03:00Z", "consolidated"),        # KST 21:03, 석간 실행 직후
+            ("2026-12-31T17:00:00Z", "morning"),             # KST 02:00
+            ("2026-12-31T22:03:00Z", None),                  # KST 07:03, 다음 슬롯이 너무 멀다
+            ("2026-12-31T14:05:00Z", None),                  # KST 23:05
+            ("2026-12-31T19:40:00", None),                   # 시간대 없음
+            ("", None),
+        ):
+            self.assertEqual(rs.resolve_slot(f"auto {started}"), slot, started)
+
+    def test_auto_run_yields_to_waiting_run_of_same_slot(self):
+        for title, expected in (
+            ("auto 2026-12-31T08:30:00Z", "duplicate"),      # 앞선 auto(석간)
+            ("auto 2026-12-31T12:03:00Z", "dispatched"),     # 통합 정리를 맡은 auto
+        ):
+            runs = {rs.WORKFLOW_FILE: [{"id": 99, "display_title": title, "status": "in_progress"}]}
+            self.assertEqual(FakeWorld("2026-12-31T19:40", runs).run("evening"), expected)
+
+    def test_auto_run_without_slot_is_not_a_failure(self):
+        with patch.dict(os.environ, {"RUN_TITLE": "auto 2026-12-31T22:03:00Z"}):
+            self.assertEqual(rs.main(), 0)
+        with patch.dict(os.environ, {"RUN_TITLE": "unknown"}):
+            self.assertEqual(rs.main(), 1)
+
     def test_out_of_window_does_nothing(self):
         self.assertIsNone(rs.pick_target(kst("2026-12-31T10:00"), 21))
 
