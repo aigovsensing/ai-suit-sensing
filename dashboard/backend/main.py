@@ -11,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from typing import Optional, List
 from collector.builder import build_from_api, build_from_csv
+from collector.normalize import statistics
+from scripts.generate_reports import build_prompt, parse_dates
 import google.generativeai as genai
 from docx import Document
 from io import BytesIO
@@ -293,102 +295,15 @@ def get_statistics(file_name: Optional[str] = Query(None)):
     """
     if file_name:
         csv_path = os.path.join(get_data_dir(), file_name)
-        if os.path.exists(csv_path):
-            # Skip first 2 lines based on format: 1. Title, 2. Extraction Date
-            df = pd.read_csv(csv_path, skiprows=2).fillna("")
-            # Robust filtering: Ensure only rows with a valid case title are kept
-            title_col = find_col_in_df(["소송제목 (원고 v. 피고)*", "소송제목 (원고 v. 피고)", "Case Name"], df)
-            if title_col:
-                df = df[df[title_col].astype(str).str.strip() != ""]
-        else:
+        if not os.path.exists(csv_path):
             raise HTTPException(status_code=404, detail="File not found")
+        cases = build_from_csv(csv_path)
     else:
         # Fallback to default
-        data = build_from_api()
-        df = pd.DataFrame(data)
+        cases = build_from_api()
 
-    def get_top_n(series, n=15, key_type=None):
-        # Convert to string and strip whitespace to ensure clean grouping
-        series = series.astype(str).str.strip()
-        # Filter out empty strings or "Unknown"
-        series = series[series.str.lower() != "unknown"]
-        series = series[series != ""]
-        
-        # Capture the actual number of cases (rows) after filtering unknowns
-        # but before any category-specific expansion (like exploding defendants)
-        case_count = len(series)
-
-        if key_type == "defendant":
-            # Support multiple defendants per case by splitting by comma
-            series = series.str.split(',').explode().str.strip()
-            # Basic cleaning for defendant names
-            def clean_def(name):
-                # Remove "et al." or "et al"
-                name = name.replace("et al.", "").replace("et al", "").strip()
-                return name
-            series = series.apply(clean_def)
-            # Re-filter after splitting in case empty segments were created
-            series = series[series != ""]
-
-        if key_type == "target_data":
-            # Categorize Target Data into requested groups
-            def categorize_data(text):
-                text = text.lower()
-                mapping = {
-                    "Authors/Books": ["book", "text", "novel", "author", "책", "도서", "저서", "글", "문학", "작가"],
-                    "Music/Recordings": ["music", "audio", "song", "recording", "음악", "음원", "노래", "오디오", "가수"],
-                    "Visual Art": ["image", "art", "picture", "photo", "drawing", "painting", "이미지", "그림", "사진", "미술", "예술", "작품"],
-                    "Video/Film": ["video", "movie", "film", "youtube", "비디오", "영상", "영화", "유튜브"],
-                    "Voice/Likeness": ["voice", "face", "likeness", "biometric", "목소리", "얼굴", "초상", "음성"],
-                    "News": ["news", "article", "journalism", "뉴스", "기사", "언론"],
-                    "Publishers": ["publish", "publisher", "press", "출판", "신문사"],
-                    "Code/Software": ["code", "software", "programming", "github", "코드", "소프트웨어", "프로그래밍", "깃허브"]
-                }
-                for cat, keywords in mapping.items():
-                    if any(kw in text for kw in keywords):
-                        return cat
-                return "Other"
-            series = series.apply(categorize_data)
-
-        if key_type == "claim":
-            # Categorize Claims into requested groups
-            def categorize_claim(text):
-                text = text.lower()
-                mapping = {
-                    "Direct copyright": ["direct", "copyright infringement", "저작권 침해", "복제", "무단 사용", "무단 수집"],
-                    "Vicarious infringement": ["vicarious", "대위"],
-                    "Contributory infringement": ["contributory", "기여", "방조"],
-                    "Inducement": ["inducement", "유도", "권장"],
-                    "DMCA": ["dmca", "digital millennium", "저작권 보호"],
-                    "Latham Act": ["latham", "lanham", "상표", "부정경쟁"],
-                    "Sate law claims": ["state law", "common law", "주법", "관습법", "불공정", "퍼블리시티"]
-                }
-                for cat, keywords in mapping.items():
-                    if any(kw in text for kw in keywords):
-                        return cat
-                return "기타"
-            series = series.apply(categorize_claim)
-
-        return series.value_counts().head(n).to_dict(), case_count
-
-    col_mapping = {
-        "claim": ["청구 내용", "Reason", "소송 사유", "Claim", "소송이유"],
-        "defendant": ["피고", "Defendant", "피고*"],
-        "country": ["국가", "Country", "국가*"],
-        "decision": ["진행현황", "Status", "진행현황*", "Decision"],
-        "target_data": ["대상 데이터", "Target Data", "대상 데이터*", "대상 데이타"]
-    }
-
-    stats = {}
-    for key, keys in col_mapping.items():
-        col = find_col_in_df(keys, df)
-        if col:
-            data_dict, total_count = get_top_n(df[col], key_type=key)
-            stats[key] = {"data": data_dict, "total": total_count}
-        else:
-            stats[key] = {"data": {}, "total": 0}
-
-    return stats
+    # 정적 사이트(scripts/build_pages.py)와 같은 계산을 쓴다.
+    return statistics(cases)
 
 @app.post("/api/report/generate")
 def generate_report(request: dict):
@@ -432,62 +347,14 @@ def generate_report(request: dict):
     if not date_col:
         raise HTTPException(status_code=400, detail=f"Date column for {report_type} not found")
 
-    df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+    df[date_col] = parse_dates(df[date_col])
     filtered_df = df[df[date_col].dt.strftime('%Y-%m') == month]
 
     if filtered_df.empty:
         return {"report": f"### {month} 월간 소송 현황 보고서\n\n해당 월에 해당하는 데이터가 없습니다."}
 
-    # Prepare summary data for the full database (for cumulative stats)
-    total_cases_all = len(df)
-    defendant_col = find_col_in_df(["피고", "Defendant", "피고*"], df)
-    top_5_defendants = df[defendant_col].value_counts().head(5).to_dict() if defendant_col else {}
-    
-    yearly_trend = df[date_col].dt.year.value_counts().sort_index().to_dict()
-
-    # Prepare detailed data for the target month
-    case_summary = filtered_df.to_json(orient="records", force_ascii=False)
-    
-    prompt = f"""
-첨부한 데이터는 {month} 기준 AI 데이터 소송 관련 데이터베이스입니다. 
-이 데이터를 바탕으로 전문적인 'AI 데이터 소송 월간 동향 보고서'를 작성해 주세요. 
-
-[제공된 데이터 - {month} 상세]
-{case_summary}
-
-[전체 데이터베이스 통계 정보]
-- 전체 누적 소송 건수: {total_cases_all}
-- 누적 피고 순위 Top 5: {top_5_defendants}
-- 연도별 소송 증가 추이: {yearly_trend}
-
-보고서에는 다음 항목이 반드시 포함되어야 합니다:
-
-1. Executive Summary:
-   - 해당 월({month})의 신규 소송 건수 요약.
-   - 가장 핵심적인 법적 트렌드(예: TPM 우회, 저작권 침해, 무단 스크래핑 등) 요약.
-
-2. 신규 소송 현황 분석:
-   - 신규 소송의 총 건수, 주요 피고 기업, 국가별 분포를 표(Table)로 정리.
-   - 소송 목록을 날짜순으로 정리하고, 각 소송의 핵심 쟁점(핵심 논거)을 기술.
-
-3. 유형별 심층 분석:
-   - 데이터에서 가장 높은 비중을 차지하는 소송 유형(예: YouTube 무단 스크래핑, 개인정보 침해 등)을 그룹화하여 분석.
-   - 특정 기업(예: OpenAI, Google, Runway AI 등)에 소송이 집중된 경우 그 원인과 증거(내부 문서 유출 등)를 상세히 기술.
-
-4. 글로벌 동향 및 특이 사례:
-   - 미국 외 국가(유럽 GDPR, 한국 방송사 소송 등)에서 발생한 주요 소송의 의미 분석.
-   - 퍼블리시티권이나 AI 음성 합성 같은 신규 소송 유형이 있다면 별도로 강조.
-
-5. 통계 및 전망:
-   - 전체 데이터베이스를 기준으로 한 연도별 소송 증가 추이와 누적 피고 순위 Top 5 도출.
-   - 향후 법적 판결이 업계에 미칠 영향이나 주목해야 할 모니터링 포인트(Monitoring Points) 제시.
-
-[보고서 형식 및 지침]
-- 가독성을 위해 표(Table), 불렛 포인트, 섹션 구분을 명확히 사용하세요.
-- 톤앤매너는 전문적인 기술 전략 보고서 스타일로 작성하세요.
-- 한국어로 작성하고 마크다운(Markdown) 형식을 유지하세요.
-- 별도의 대제목(## {month} 보고서 등)은 생략하고 바로 '1. Executive Summary'부터 시작하세요.
-"""
+    # 정적 사이트의 사전 생성 보고서와 같은 프롬프트를 쓴다.
+    prompt = build_prompt(df, filtered_df, month)
 
     # Safety settings matching reference
     safety_settings = [

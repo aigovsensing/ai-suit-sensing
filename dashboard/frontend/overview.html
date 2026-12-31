@@ -200,6 +200,16 @@ body.dark .dataset-name { color:#fca5a5; }
 .section-title { font-size: 15px; font-weight: 800; margin: 26px 4px 12px; }
 footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 34px;
          border-top: 1px solid var(--border); padding-top: 18px; }
+@media (max-width:700px) {
+  .wrap { padding: 14px 12px 30px; }
+  .top { flex-wrap: wrap; }
+  .top .right { margin-left: 0; flex-wrap: wrap; gap: 10px; }
+  .card { min-width: 0; }
+  /* 표는 화면을 밀어내지 않고 자기 칸 안에서 좌우로 스크롤한다. */
+  .card table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .toolbar { flex-wrap: wrap; }
+  .toolbar input[type="search"] { min-width: 0; flex: 1 1 100%; }
+}
 #loading { text-align: center; padding: 80px 0; color: var(--muted); }
 </style>
 </head>
@@ -319,7 +329,9 @@ footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 3
    ─────────────────────────────────────────────────────────── */
 
 const COUNTRY_CODE = { "미국":"US","한국":"KR","영국":"GB","독일":"DE","캐나다":"CA",
-                       "인도":"IN","일본":"JP","중국":"CN","프랑스":"FR","호주":"AU","EU":"EU" };
+                       "인도":"IN","일본":"JP","중국":"CN","프랑스":"FR","호주":"AU","EU":"EU",
+                       "이탈리아":"IT","스페인":"ES","이스라엘":"IL","스위스":"CH","네덜란드":"NL",
+                       "브라질":"BR","헝가리":"HU","덴마크":"DK","나이지리아":"NG" };
 const STATUS_KIND = s => {
   if (!s) return "active";
   if (s.includes("종결")) return "closed";
@@ -346,6 +358,14 @@ const fmtDate = d => d instanceof Date && !isNaN(d) ? d.toISOString().slice(0,10
 const parseD = s => { const d = new Date(String(s||"").trim()); return isNaN(d) ? null : d; };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const safeUrl = s => /^https?:\/\//i.test(String(s || "").trim()) ? String(s).trim() : "";
+
+// 등록된 주소가 없는 미국 연방 사건은 사건번호로 CourtListener 를 검색하게 한다.
+const caseLink = r => {
+  if (safeUrl(r.url)) return safeUrl(r.url);
+  const no = (String(r.case_no || "").match(/\b\d:\d{2}-[a-z]{2}-\d{3,5}\b/i) || [])[0];
+  return r.country === "미국" && no
+    ? `https://www.courtlistener.com/?type=r&q=${encodeURIComponent(`docketNumber:"${no}"`)}` : "";
+};
 
 let ALL = [], DATASETS = [], FILE = "";
 let page = 1, pageSize = 15; // 게시판: 기본 15건씩, 선택폼(5~1000)으로 조절
@@ -452,7 +472,7 @@ function renderDatasetTable() {
 function renderTicker() {
   const recent = [...ALL].filter(r => r._d).sort((a,b) => b._d - a._d).slice(0, 10);
   const html = recent.map(r =>
-    `<span class="tick-item"><span class="flag">${COUNTRY_CODE[r.country] || r.country}</span>` +
+    `<span class="tick-item"><span class="flag">${esc(COUNTRY_CODE[r.country] || r.country)}</span>` +
     `${esc(r.case_name)} — ${fmtDate(r._d)} <span class="st">${esc(r.status)}</span></span>`).join("");
   document.getElementById("ticker").innerHTML = html + html; // 이어붙여 무한 스크롤
 }
@@ -513,10 +533,8 @@ function renderYearChart() {
 /* 피고 기업별 Top7 — 복수 피고(콤마 구분) 개별 집계 */
 function renderDefChart() {
   const m = {};
-  ALL.forEach(r => String(r.defendant||"").split(/[,;·]/).forEach(d => {
-    d = d.trim().replace(/\s*(외|등)$/,"").trim();
-    if (d && d.toLowerCase() !== "unknown") m[d] = (m[d]||0)+1;
-  }));
+  // 피고 이름은 빌드 때 정리된 목록을 쓴다("Meta Platforms, Inc." → "Meta").
+  ALL.forEach(r => (r.defendants || []).forEach(d => { m[d] = (m[d]||0)+1; }));
   const top = Object.entries(m).sort((a,b) => b[1]-a[1]).slice(0,7);
   const max = Math.max(...top.map(t => t[1]), 1);
   const colors = ["#f28b82","#f5a962","#f5c04e","#7bd3a0","#7ea6f6","#b49af5","#f097c3"];
@@ -657,7 +675,7 @@ function renderTable() {
     const caseNo = String(r.case_no || "").trim();
     return `<tr>
       <td style="white-space:nowrap">${esc(caseNo && caseNo.toLowerCase() !== "unknown" ? caseNo : "—")}</td>
-      <td class="case-name">${r.url ? `<a href="${esc(r.url)}" target="_blank" style="color:inherit">${esc(r.case_name)}</a>` : esc(r.case_name)}
+      <td class="case-name">${caseLink(r) ? `<a href="${esc(caseLink(r))}" target="_blank" rel="noopener" style="color:inherit">${esc(r.case_name)}</a>` : esc(r.case_name)}
           <span class="pl">${esc(r.plaintiff)}</span></td>
       <td>${esc(r.defendant)}</td>
       <td>${COUNTRY_CODE[r.country] || ""} ${esc(r.country)}</td>
@@ -746,7 +764,7 @@ function renderInsights() {
   const years = Object.keys(byYear).map(Number).sort();
   const yLast = years[years.length-1], yPrev = years[years.length-2];
   const defTop = Object.entries(ALL.reduce((m,r) => {
-    String(r.defendant||"").split(/[,;·]/).forEach(d => { d=d.trim(); if(d && d.toLowerCase()!=="unknown") m[d]=(m[d]||0)+1; });
+    (r.defendants || []).forEach(d => { m[d]=(m[d]||0)+1; });
     return m; }, {})).sort((a,b)=>b[1]-a[1])[0] || ["—",0];
   const typeTop = Object.entries(ALL.reduce((m,r)=>{const k=classifyTarget(r);m[k]=(m[k]||0)+1;return m;},{}))
     .filter(([l])=>l!=="기타").sort((a,b)=>b[1]-a[1])[0] || ["—",0];

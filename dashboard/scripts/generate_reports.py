@@ -16,7 +16,7 @@ generate_reports.py — AI 월간 보고서 정적 사전 생성기 (GitHub Page
       → 키 없는 로컬/포크 빌드에서도 사이트 빌드는 깨지지 않는다.
     - 최신 데이터셋(기본) 기준으로 각 report type 의 "데이터가 있는" 월을
       최신순 REPORT_MAX_MONTHS 개까지 생성한다.
-    - 입력(해당 월 레코드 + 전체 통계) 해시가 이전과 같고 출력 파일이 있으면
+    - 입력(해당 월 레코드) 해시가 이전과 같고 출력 파일이 있으면
       Gemini 호출을 건너뛴다(비용/쿼터 절약).
 
 환경변수:
@@ -36,6 +36,7 @@ import json
 import os
 import sys
 import time
+from collections import Counter
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DASHBOARD_DIR = os.path.dirname(SCRIPT_DIR)
@@ -44,6 +45,7 @@ DATA_DIR = os.path.join(DASHBOARD_DIR, "data")
 
 sys.path.insert(0, DASHBOARD_DIR)
 import pandas as pd  # noqa: E402
+from collector.normalize import defendants  # noqa: E402
 
 
 # --- backend/main.py 와 동일한 폴백 체인 -----------------------------------
@@ -99,26 +101,56 @@ def find_col_in_df(keys, df):
     return None
 
 
+def parse_dates(series):
+    """'2026-07-02', '2026.7.2', '20260728_0431' 이 섞인 칸을 날짜로 바꾼다."""
+    parts = series.astype(str).str.extract(r"((?:19|20)\d{2})[-./]?\s?(\d{1,2})[-./]?\s?(\d{1,2})")
+    parts.columns = ["year", "month", "day"]
+    return pd.to_datetime(parts, errors="coerce")
+
+
+def top_defendants(df, n=5):
+    col = find_col_in_df(["피고", "Defendant", "피고*"], df)
+    if not col:
+        return {}
+    counts = Counter(name for value in df[col] for name in defendants(value))
+    return dict(counts.most_common(n))
+
+
+# 보고서에 쓰이지 않는 칸. 빼지 않으면 사건이 많은 달의 입력이 지나치게 길어진다.
+_UNUSED_COLUMNS = ("System ID", "히스토리", "변호사", "Tracker", "관련 주소")
+
+
+def report_rows(filtered_df):
+    keep = [c for c in filtered_df.columns
+            if not str(c).startswith("Unnamed") and not any(word in str(c) for word in _UNUSED_COLUMNS)]
+    rows = filtered_df[keep].copy()
+    for col in keep:
+        if pd.api.types.is_datetime64_any_dtype(rows[col]):
+            rows[col] = rows[col].dt.strftime("%Y-%m-%d")
+        else:
+            rows[col] = rows[col].astype(str).str.slice(0, 1200)
+    return rows
+
+
 def build_prompt(df, filtered_df, month):
     """backend/main.py generate_report 의 프롬프트를 그대로 구성한다."""
     total_cases_all = len(df)
-    defendant_col = find_col_in_df(["피고", "Defendant", "피고*"], df)
-    top_5_defendants = df[defendant_col].value_counts().head(5).to_dict() if defendant_col else {}
+    top_5_defendants = top_defendants(df)
 
     date_col_year = find_col_in_df(["소송제기일", "Filing Date"], df)
     if date_col_year:
-        yearly_series = pd.to_datetime(df[date_col_year], errors="coerce")
+        yearly_series = parse_dates(df[date_col_year])
         yearly_trend = yearly_series.dt.year.value_counts().sort_index().to_dict()
     else:
         yearly_trend = {}
 
-    case_summary = filtered_df.to_json(orient="records", force_ascii=False)
+    case_summary = report_rows(filtered_df).to_json(orient="records", force_ascii=False)
 
     prompt = f"""
 첨부한 데이터는 {month} 기준 AI 데이터 소송 관련 데이터베이스입니다.
 이 데이터를 바탕으로 전문적인 'AI 데이터 소송 월간 동향 보고서'를 작성해 주세요.
 
-[제공된 데이터 - {month} 상세]
+[제공된 데이터 - {month} 상세: 총 {len(filtered_df)}건. 건수는 반드시 이 숫자를 사용하세요.]
 {case_summary}
 
 [전체 데이터베이스 통계 정보]
@@ -169,12 +201,17 @@ def generate_one(genai, df, filtered_df, month):
     max_retries = 3
     base_delay = 2.0
     last_error = None
+    truncated = None
     for current_model in get_gemini_fallback_models():
         for attempt in range(max_retries):
             try:
                 model = genai.GenerativeModel(model_name=current_model, safety_settings=safety_settings)
                 response = model.generate_content(prompt)
                 if response.candidates and response.candidates[0].content.parts:
+                    if int(getattr(response.candidates[0], "finish_reason", 1) or 1) == 2:  # MAX_TOKENS
+                        print(f"        … {month}: {current_model} 응답이 길이 제한으로 잘림 → 다음 모델")
+                        truncated = truncated or response.text
+                        break
                     print(f"        ✓ {month} via {current_model}")
                     return response.text
                 print(f"        ! {month}: 응답 차단/후보 없음")
@@ -186,6 +223,8 @@ def generate_one(genai, df, filtered_df, month):
                     time.sleep(base_delay * (2 ** attempt))
                     continue
                 break
+    if truncated:
+        return truncated + "\n\n> ⚠️ 분량 제한으로 보고서 뒷부분이 생략되었습니다."
     print(f"        ✗ {month}: 모든 폴백 실패 ({last_error})")
     return None
 
@@ -198,13 +237,12 @@ def load_df(csv_path):
     return df
 
 
-def month_input_hash(filtered_df, df):
-    total = len(df)
-    defc = find_col_in_df(["피고", "Defendant", "피고*"], df)
-    top5 = df[defc].value_counts().head(5).to_dict() if defc else {}
-    payload = filtered_df.to_json(orient="records", force_ascii=False) + json.dumps(
-        {"total": total, "top5": top5}, ensure_ascii=False, sort_keys=True
-    )
+def month_input_hash(filtered_df):
+    """그 달의 사건이 바뀐 경우에만 달라진다.
+
+    전체 누적 건수까지 넣으면 매일 모든 달이 '변경됨'이 되어 보고서를 전부 다시 만들게 된다.
+    """
+    payload = report_rows(filtered_df).to_json(orient="records", force_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -260,7 +298,7 @@ def main():
         if not col:
             print(f"[reports] type={rtype}: 날짜 컬럼 없음 → 건너뜀")
             continue
-        dser = pd.to_datetime(df[col], errors="coerce")
+        dser = parse_dates(df[col])
         months = sorted({m for m in dser.dt.strftime("%Y-%m").dropna() if m and m != "NaT"}, reverse=True)
         months = months[:max_months]
         out_dir = os.path.join(report_root, rtype)
@@ -268,14 +306,14 @@ def main():
         print(f"[reports] type={rtype} ({col}) → {len(months)}개월")
 
         dfm = df.copy()
-        dfm[col] = pd.to_datetime(dfm[col], errors="coerce")
+        dfm[col] = dser
         for month in months:
             filtered = dfm[dfm[col].dt.strftime("%Y-%m") == month]
             if filtered.empty:
                 continue
             out_path = os.path.join(out_dir, f"{month}.json")
             mkey = f"{rtype}/{month}"
-            h = month_input_hash(filtered, df)
+            h = month_input_hash(filtered)
             if manifest.get(mkey) == h and os.path.exists(out_path):
                 skipped += 1
                 continue

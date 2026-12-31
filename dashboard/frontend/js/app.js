@@ -1,3 +1,11 @@
+// 외부 라이브러리(marked)를 받지 못하는 망에서는 서식 없이 원문을 보여 준다.
+if (typeof marked === 'undefined') {
+    window.marked = {
+        parse: text => '<div style="white-space: pre-wrap">' +
+            String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</div>'
+    };
+}
+
 const STATE_ABBR = {
     // English Full Names
     'ALABAMA': 'AL', 'ALASKA': 'AK', 'ARIZONA': 'AZ', 'ARKANSAS': 'AR', 'CALIFORNIA': 'CA',
@@ -46,6 +54,7 @@ const TRANSLATIONS = {
         status_all: "진행상태: 전체",
         st_ready: "준비 중 (Ready)",
         st_started: "소 제기됨 (Started)",
+        st_ongoing: "진행중 (Ongoing)",
         st_first: "1심 진행중 (1st Instance)",
         st_second: "2심 진행중 (2nd Instance)",
         st_judgment: "판결 선고 (Decision)",
@@ -185,6 +194,7 @@ const TRANSLATIONS = {
         status_all: "Status: All",
         st_ready: "Ready",
         st_started: "Started",
+        st_ongoing: "Ongoing",
         st_first: "1st Instance",
         st_second: "2nd Instance",
         st_judgment: "Decision",
@@ -313,6 +323,9 @@ const TRANSLATIONS = {
     }
 };
 
+// 상태 분류 키. 새 분류를 추가하면 지도·목록 필터에 자동으로 포함된다.
+const STATUS_KEYS = ['ready', 'started', 'ongoing', 'first', 'second', 'judgment', 'appeal', 'closed'];
+
 const COUNTRY_MAP = {
     '미국': 'us', 'USA': 'us', 'U.S.': 'us', 'UNITED STATES': 'us',
     '한국': 'kr', 'SOUTH KOREA': 'kr', 'KOREA': 'kr', '대한민국': 'kr',
@@ -326,7 +339,9 @@ const COUNTRY_MAP = {
     '스페인': 'es', 'SPAIN': 'es',
     '이스라엘': 'il', 'ISRAEL': 'il',
     '호주': 'au', 'AUSTRALIA': 'au',
-    '스위스': 'ch', 'SWITZERLAND': 'ch'
+    '스위스': 'ch', 'SWITZERLAND': 'ch',
+    'US': 'us', 'India': 'in', '인도': 'in', '네덜란드': 'nl', '브라질': 'br',
+    '헝가리': 'hu', '덴마크': 'dk', '나이지리아': 'ng'
 };
 let trendZoomLevel = 1.0;
 
@@ -1048,7 +1063,7 @@ function refreshVisualization() {
         
         // Default to all statuses if the dropdown is missing or no selection made
         if (selectedStatuses.length === 0) {
-            selectedStatuses = ['ready', 'started', 'first', 'second', 'judgment', 'appeal', 'closed'];
+            selectedStatuses = [...STATUS_KEYS];
         }
         
         updateVisualization(allCases, selectedStatuses);
@@ -1575,50 +1590,12 @@ function showCategoryCases(type, itemName) {
 
     let filtered = [];
 
-    // Local categorization logic matching backend/main.py
-    filtered = allCases.filter(c => {
-        if (type === 'claim') {
-            const val = (c.reason || "").toLowerCase();
-            if (itemName === '기타') {
-                const isMatched = Object.values(CATEGORY_KEYWORDS.claim).some(keywords => 
-                    keywords.some(kw => val.includes(kw.toLowerCase()))
-                );
-                return !isMatched && val !== "";
-            }
-            const keywords = CATEGORY_KEYWORDS.claim[itemName];
-            return keywords && keywords.some(kw => val.includes(kw.toLowerCase()));
-        } 
-        
-        if (type === 'target_data') {
-            const val = (c.target_data || "").toLowerCase();
-            if (itemName === 'Other') {
-                const isMatched = Object.values(CATEGORY_KEYWORDS.target_data).some(keywords => 
-                    keywords.some(kw => val.includes(kw.toLowerCase()))
-                );
-                return !isMatched && val !== "";
-            }
-            const keywords = CATEGORY_KEYWORDS.target_data[itemName];
-            return keywords && keywords.some(kw => val.includes(kw.toLowerCase()));
-        }
-
-        if (type === 'defendant') {
-            const val = (c.defendant || "").toLowerCase();
-            if (itemName === '기타') return false; 
-            return val.includes(itemName.toLowerCase());
-        }
-
-        if (type === 'country') {
-            const val = (c.country || "").toLowerCase();
-            return val === itemName.toLowerCase() || (itemName === '미국' && val === 'us') || (itemName === '한국' && val === 'kr');
-        }
-
-        if (type === 'decision') {
-            const val = (c.status || "").toLowerCase();
-            return val === itemName.toLowerCase();
-        }
-
-        return false;
-    });
+    // 분류는 빌드 때 통계와 함께 계산돼 있으므로, 카드의 숫자와 목록 건수가 일치한다.
+    const field = {
+        claim: 'claim_group', target_data: 'data_group', defendant: 'defendants',
+        country: 'country', decision: 'status_group'
+    }[type];
+    filtered = allCases.filter(c => [].concat(c[field] || []).includes(itemName));
 
     if (filtered.length === 0) {
         alert("Could not find matching cases for " + itemName);
@@ -1695,7 +1672,7 @@ async function handleVisualize() {
     
     // Default to all statuses if no checkboxes found (UI removed)
     if (checkboxes.length === 0) {
-        selectedStatuses = ['ready', 'started', 'first', 'second', 'judgment', 'appeal', 'closed'];
+        selectedStatuses = [...STATUS_KEYS];
     } else if (selectedStatuses.length === 0) {
         alert(TRANSLATIONS[lang].alert_select_status);
         return;
@@ -1719,7 +1696,7 @@ async function handleVisualize() {
         }
         
         const result = await response.json();
-        allCases = result.data || [];
+        allCases = (result.data || []).map(sanitizeCase);
         
         updateVisualization(allCases, selectedStatuses);
         updateSuitTicker();
@@ -1757,7 +1734,6 @@ function updateVisualization(cases, selectedStatuses) {
     updateStatusFilterCounts(cases, countryType);
 
     const filtered = cases.filter(c => {
-        if (!c.status) return false;
         const key = getStatusKey(c.status);
         
         // Status Filter
@@ -2040,36 +2016,15 @@ function renderStats(total, selectedStatuses, selectedCountry, worldTotal, usaCo
         badgeContainer.innerHTML = '';
         const lang = localStorage.getItem('dashboard-lang') || 'ko';
         
-        // Count specific statuses found in the data
         const counts = {};
         currentCases.forEach(c => {
-            const s = c.status || 'Unknown';
-            let group = '기타';
-            if (s.includes('준비')) group = 'st_ready';
-            else if (s.includes('항소')) group = 'st_appeal';
-            else if (s.includes('제기') || s.includes('시작')) group = 'st_started';
-            else if (s.includes('1심')) group = 'st_first';
-            else if (s.includes('2심')) group = 'st_second';
-            else if (s.includes('판결')) group = 'st_judgment';
-            else if (s.includes('종')) group = 'st_closed';
-            
-            counts[group] = (counts[group] || 0) + 1;
+            const key = getStatusKey(c.status);
+            counts[key] = (counts[key] || 0) + 1;
         });
 
-        const labelToKey = {
-            'st_ready': 'ready',
-            'st_started': 'started',
-            'st_first': 'first',
-            'st_second': 'second',
-            'st_judgment': 'judgment',
-            'st_appeal': 'appeal',
-            'st_closed': 'closed'
-        };
-
-        const displayOrder = ['준비 중', '소 제기됨', '1심 진행중', '2심 진행중', '판결 선고', '항소 제기됨', '사건 종결'];
-
-        displayOrder.forEach(label => {
-            const count = counts[label] || 0;
+        STATUS_KEYS.forEach(key => {
+            const label = TRANSLATIONS[lang][`st_${key}`];
+            const count = counts[key] || 0;
             const badge = document.createElement('div');
             badge.className = `status-badge-item ${count > 0 ? 'active' : ''}`;
             badge.innerHTML = `
@@ -2077,7 +2032,7 @@ function renderStats(total, selectedStatuses, selectedCountry, worldTotal, usaCo
                 <span class="count">${count}</span>
             `;
             badge.onclick = () => {
-                if (count > 0) showStatusCasesModal(label, labelToKey[label]);
+                if (count > 0) showStatusCasesModal(label, key);
             };
             badgeContainer.appendChild(badge);
         });
@@ -2091,6 +2046,7 @@ function renderStats(total, selectedStatuses, selectedCountry, worldTotal, usaCo
         const chipMapping = [
             { key: 'ready', label: '준비중' },
             { key: 'started', label: '소 제기됨' },
+            { key: 'ongoing', label: '진행중' },
             { key: 'first', label: '1심 진행중' },
             { key: 'second', label: '2심 진행중' },
             { key: 'judgment', label: '판결 선고' },
@@ -2451,20 +2407,26 @@ function getCaseIcon(c) {
     return `<span class="case-category-icon" title="${matchedCategory}">${icon}</span>`;
 }
 
+// CSV 값은 여러 화면에서 innerHTML 로 들어가므로, 불러올 때 한 번에 태그를 무력화한다.
+function sanitizeCase(c) {
+    const clean = v => typeof v === 'string' ? v.replace(/</g, '‹') : Array.isArray(v) ? v.map(clean) : v;
+    return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, clean(v)]));
+}
+
 function getStatusKey(status) {
-    if (!status) return 'unknown';
-    const s = status.toLowerCase();
-    
-    // Order matters to avoid keyword collisions (e.g., '항소 제기' contains both)
+    const s = String(status || '');
+
+    // 순서가 중요하다: '종결 (판결)' 은 종결, '항소 제기됨' 은 항소로 본다.
+    if (s.includes('종결')) return 'closed';
     if (s.includes('준비')) return 'ready';
     if (s.includes('항소')) return 'appeal';
     if (s.includes('2심')) return 'second';
     if (s.includes('1심')) return 'first';
     if (s.includes('판결')) return 'judgment';
     if (s.includes('제기') || s.includes('시작')) return 'started';
-    if (s.includes('종') || s.includes('결')) return 'closed';
-    
-    return 'other';
+
+    // '진행중'과 상태 미기재는 진행 중으로 본다(첫 화면 집계와 같은 기준).
+    return 'ongoing';
 }
 
 
@@ -2719,7 +2681,7 @@ function showCaseDetail(c) {
         }
     }
 
-    const firstUrl = c.url ? c.url.split(' ')[0] : '#';
+    const firstUrl = /^https?:\/\//i.test(c.url || '') ? c.url.replace(/"/g, '%22') : '';
     const isPreparing = c.status && c.status.includes("준비");
     const reasonText = c.reason || "N/A";
     const updateStatusHtml = parseUpdateStatus(c.remarks);
@@ -2790,7 +2752,7 @@ function showCaseDetail(c) {
                     <span>Legal documents have not yet been publicly uploaded to CourtListener for this case.</span>
                 </div>
             ` : `
-                <a href="${firstUrl}" target="_blank" class="btn-primary detail-primary-btn">View Full Docket on CourtListener</a>
+                ${firstUrl ? `<a href="${firstUrl}" target="_blank" rel="noopener" class="btn-primary detail-primary-btn">${firstUrl.includes('courtlistener.com') ? 'View Full Docket on CourtListener' : 'View Source (출처 보기)'}</a>` : ''}
             `}
         </div>
     `;
@@ -3235,6 +3197,7 @@ function updateStatusFilterCounts(cases, countryType) {
     const items = [
         { key: 'ready', label: '준비 중', meta: 'Ready' },
         { key: 'started', label: '소 제기됨', meta: 'Started' },
+        { key: 'ongoing', label: '진행중', meta: 'Ongoing' },
         { key: 'first', label: '1심 진행중', meta: '1st Instance' },
         { key: 'second', label: '2심 진행중', meta: '2nd Instance' },
         { key: 'judgment', label: '판결 선고', meta: 'Decision' },
@@ -3337,11 +3300,11 @@ function renderTrendStats(cases) {
                 if (keywords.some(kw => v.includes(kw.toLowerCase()))) { rawVal = catName; break; }
             }
         } else if (stackCategory === 'defendant') {
-            rawVal = (c.defendant || 'N/A').split(/[;,]/)[0].trim();
+            rawVal = (c.defendants || [])[0] || 'N/A';
         } else if (stackCategory === 'country') {
             rawVal = (c.country || 'N/A');
         } else if (stackCategory === 'decision') {
-            rawVal = (c.status || 'N/A');
+            rawVal = (c.status_group || 'N/A');
         }
         if (rawVal && rawVal !== 'N/A') groupCounts[rawVal] = (groupCounts[rawVal] || 0) + 1;
     });
@@ -3584,11 +3547,11 @@ function getTrendGroupValue(c, type, lang, validGroups, topGroups) {
             if (keywords.some(kw => rawStr.includes(kw.toLowerCase()))) return catName;
         }
     } else if (type === 'defendant') {
-        rawStr = (c.defendant || "").toLowerCase();
+        rawStr = (c.defendants || []).join(' | ').toLowerCase();
     } else if (type === 'country') {
         rawStr = (c.country || "").toLowerCase();
     } else if (type === 'decision') {
-        rawStr = (c.status || "").toLowerCase();
+        rawStr = (c.status_group || "").toLowerCase();
     }
 
     // Prioritize topGroups if they appear in the string
@@ -3600,9 +3563,9 @@ function getTrendGroupValue(c, type, lang, validGroups, topGroups) {
 
     // Fallback to first item
     let fallback = 'N/A';
-    if (type === 'defendant') fallback = (c.defendant || 'N/A').split(/[;,]/)[0].trim();
+    if (type === 'defendant') fallback = (c.defendants || [])[0] || 'N/A';
     else if (type === 'country') fallback = (c.country || 'N/A');
-    else if (type === 'decision') fallback = (c.status || 'N/A');
+    else if (type === 'decision') fallback = (c.status_group || 'N/A');
 
     if (validGroups && !validGroups.has(fallback)) {
         return (lang === 'en') ? 'Other' : '기타';

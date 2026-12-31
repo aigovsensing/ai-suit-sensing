@@ -4,6 +4,7 @@ import os
 import requests
 import logging
 from collector.courtlistener import fetch_cases
+from collector.normalize import annotate
 from collector.processor import process
 
 logger = logging.getLogger(__name__)
@@ -15,7 +16,7 @@ def build_from_api(query="artificial intelligence"):
     logger.info(f"Fetching data from CourtListener for query: {query}")
     raw_data = fetch_cases(query=query)
     processed_data = process(raw_data)
-    return processed_data
+    return annotate(processed_data)
 
 def build_from_csv(file_path):
     """
@@ -69,7 +70,7 @@ def build_from_csv(file_path):
         }
         processed_data.append(case_data)
     
-    return processed_data
+    return annotate(processed_data)
 
 if __name__ == "__main__":
     # Example usage

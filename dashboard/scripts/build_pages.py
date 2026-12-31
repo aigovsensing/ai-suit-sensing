@@ -49,108 +49,7 @@ RISKY_DATASETS_CSV = os.path.join(REPO_ROOT, "tracker", "data", "risky-open-data
 # collector.builder(build_from_csv) 재사용 — pandas 만 있으면 동작한다.
 sys.path.insert(0, DASHBOARD_DIR)
 from collector.builder import build_from_csv  # noqa: E402
-import pandas as pd  # noqa: E402
-
-
-# ---------------------------------------------------------------------------
-# 통계 계산 — backend/main.py 의 get_statistics 로직을 그대로 옮겨왔다.
-# (backend.main 은 pymysql/genai/docx 를 import 하므로 직접 import 하지 않는다.)
-# ---------------------------------------------------------------------------
-def find_col_in_df(keys, df):
-    for k in keys:
-        for col in df.columns:
-            if k.lower() == col.lower():
-                return col
-    for k in keys:
-        for col in df.columns:
-            if k.lower() in col.lower():
-                if k == "피고" and "원고" in col:
-                    continue
-                if k == "원고" and "피고" in col:
-                    continue
-                return col
-    return None
-
-
-def _get_top_n(series, n=15, key_type=None):
-    series = series.astype(str).str.strip()
-    series = series[series.str.lower() != "unknown"]
-    series = series[series != ""]
-    case_count = len(series)
-
-    if key_type == "defendant":
-        series = series.str.split(',').explode().str.strip()
-
-        def clean_def(name):
-            return name.replace("et al.", "").replace("et al", "").strip()
-
-        series = series.apply(clean_def)
-        series = series[series != ""]
-
-    if key_type == "target_data":
-        def categorize_data(text):
-            text = text.lower()
-            mapping = {
-                "Authors/Books": ["book", "text", "novel", "author", "책", "도서", "저서", "글", "문학", "작가"],
-                "Music/Recordings": ["music", "audio", "song", "recording", "음악", "음원", "노래", "오디오", "가수"],
-                "Visual Art": ["image", "art", "picture", "photo", "drawing", "painting", "이미지", "그림", "사진", "미술", "예술", "작품"],
-                "Video/Film": ["video", "movie", "film", "youtube", "비디오", "영상", "영화", "유튜브"],
-                "Voice/Likeness": ["voice", "face", "likeness", "biometric", "목소리", "얼굴", "초상", "음성"],
-                "News": ["news", "article", "journalism", "뉴스", "기사", "언론"],
-                "Publishers": ["publish", "publisher", "press", "출판", "신문사"],
-                "Code/Software": ["code", "software", "programming", "github", "코드", "소프트웨어", "프로그래밍", "깃허브"],
-            }
-            for cat, keywords in mapping.items():
-                if any(kw in text for kw in keywords):
-                    return cat
-            return "Other"
-
-        series = series.apply(categorize_data)
-
-    if key_type == "claim":
-        def categorize_claim(text):
-            text = text.lower()
-            mapping = {
-                "Direct copyright": ["direct", "copyright infringement", "저작권 침해", "복제", "무단 사용", "무단 수집"],
-                "Vicarious infringement": ["vicarious", "대위"],
-                "Contributory infringement": ["contributory", "기여", "방조"],
-                "Inducement": ["inducement", "유도", "권장"],
-                "DMCA": ["dmca", "digital millennium", "저작권 보호"],
-                "Latham Act": ["latham", "lanham", "상표", "부정경쟁"],
-                "Sate law claims": ["state law", "common law", "주법", "관습법", "불공정", "퍼블리시티"],
-            }
-            for cat, keywords in mapping.items():
-                if any(kw in text for kw in keywords):
-                    return cat
-            return "기타"
-
-        series = series.apply(categorize_claim)
-
-    return series.value_counts().head(n).to_dict(), case_count
-
-
-def compute_statistics(csv_path):
-    df = pd.read_csv(csv_path, skiprows=2).fillna("")
-    title_col = find_col_in_df(["소송제목 (원고 v. 피고)*", "소송제목 (원고 v. 피고)", "Case Name"], df)
-    if title_col:
-        df = df[df[title_col].astype(str).str.strip() != ""]
-
-    col_mapping = {
-        "claim": ["청구 내용", "Reason", "소송 사유", "Claim", "소송이유"],
-        "defendant": ["피고", "Defendant", "피고*"],
-        "country": ["국가", "Country", "국가*"],
-        "decision": ["진행현황", "Status", "진행현황*", "Decision"],
-        "target_data": ["대상 데이터", "Target Data", "대상 데이터*", "대상 데이타"],
-    }
-    stats = {}
-    for key, keys in col_mapping.items():
-        col = find_col_in_df(keys, df)
-        if col:
-            data_dict, total_count = _get_top_n(df[col], key_type=key)
-            stats[key] = {"data": data_dict, "total": total_count}
-        else:
-            stats[key] = {"data": {}, "total": 0}
-    return stats
+from collector.normalize import statistics  # noqa: E402
 
 
 def git_version():
@@ -255,6 +154,8 @@ def process_html(src_path, dst_path):
         html = f.read()
     html = rewrite_nav_paths(html)
     html = inject_shim(html)
+    # 배포할 때마다 주소를 바꿔, 브라우저가 이전 app.js 를 새 데이터와 섞어 쓰지 않게 한다.
+    html = re.sub(r"(js/app\.js)(\?v=\w+)?", rf"\1?v={git_version()['commit'][:7]}", html)
     with open(dst_path, "w", encoding="utf-8") as f:
         f.write(html)
 
@@ -520,7 +421,7 @@ def main():
             json.dump(cases_obj, f, ensure_ascii=False)
         # statistics
         try:
-            stats = compute_statistics(csv_path)
+            stats = statistics(data)
         except Exception as e:  # noqa: BLE001
             print(f"        ! statistics 실패: {e}")
             stats = {}

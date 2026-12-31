@@ -4907,3 +4907,5 @@ body.theme-professional .summary-grey-card:hover {
 body.theme-professional .card-body {
     color: #1a1a1a;
 }
+
+.case-meta .meta-status { white-space: nowrap; flex-shrink: 0; }
