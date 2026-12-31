@@ -1,5 +1,6 @@
 import os
 import re
+import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -39,7 +40,8 @@ class FakeWorld:
         self.dispatched.append((workflow, ref, self.time.strftime("%d %H:%M")))
 
     def run(self, slot, run_id=100):
-        return rs.run_slot(slot, self, run_id, "main", self.now, self.sleep)
+        target = rs.pick_target(self.now(), rs.target_hour(slot))
+        return rs.run_slot(slot, target, self, run_id, "main", self.now, self.sleep)
 
 
 class SchedulerTest(unittest.TestCase):
@@ -85,9 +87,35 @@ class SchedulerTest(unittest.TestCase):
             self.assertEqual(FakeWorld("2026-12-31T17:05", runs).run("evening"), expected)
 
     def test_out_of_window_does_nothing(self):
-        world = FakeWorld("2026-12-31T10:00")
-        self.assertEqual(world.run("evening"), "out-of-window")
-        self.assertEqual(world.dispatched, [])
+        self.assertIsNone(rs.pick_target(kst("2026-12-31T10:00"), 21))
+
+    def test_only_first_run_of_a_slot_checks_delivery(self):
+        def first(run_id, title, conclusion="success"):
+            run = {"id": run_id, "display_title": title, "conclusion": conclusion}
+            world = FakeWorld("2026-12-31T21:40", {rs.WORKFLOW_FILE: [run]})
+            return rs.is_first_run("evening", kst("2026-12-31T21:00"), world, 100)
+
+        self.assertFalse(first(99, "25 6 * * *"))
+        self.assertFalse(first(99, "evening", None))
+        self.assertTrue(first(99, "25 6 * * *", "failure"))
+        self.assertTrue(first(99, "28 8 * * *"))
+        self.assertTrue(first(100, "25 6 * * *"))
+
+    def test_main_records_target_even_if_dispatch_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            env = {"RUN_TITLE": "evening", "GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t",
+                   "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": str(output)}
+            with patch.dict(os.environ, env), \
+                    patch.object(rs, "pick_target", return_value=kst("2026-12-31T21:00")), \
+                    patch.object(rs.GitHub, "runs", return_value=[]), \
+                    patch.object(rs, "run_slot", side_effect=OSError("502")), \
+                    self.assertRaises(OSError):
+                rs.main()
+            self.assertEqual(
+                output.read_text(encoding="utf-8"),
+                "slot=evening\ntarget=2026-12-31T21:00:00+09:00\n",
+            )
 
     def test_api_errors_do_not_lose_the_report(self):
         self.assertEqual(FakeWorld("2026-12-31T19:55", runs_error=True).run("evening"), "dispatched")

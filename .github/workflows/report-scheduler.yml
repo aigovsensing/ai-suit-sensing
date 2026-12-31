@@ -40,6 +40,9 @@ jobs:
   wait-and-dispatch:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    outputs:
+      slot: ${{ steps.schedule.outputs.slot }}
+      target: ${{ steps.schedule.outputs.target }}
     defaults:
       run:
         working-directory: tracker
@@ -48,6 +51,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Wait until target time and dispatch
+        id: schedule
         env:
           PYTHONUNBUFFERED: "1"
           GITHUB_TOKEN: ${{ github.token }}
@@ -56,3 +60,45 @@ jobs:
           MORNING_REPORT_HOUR: ${{ vars.MORNING_REPORT_HOUR || '7' }}
           EVENING_REPORT_HOUR: ${{ vars.EVENING_REPORT_HOUR || '21' }}
         run: python3 -m src.report_scheduler
+
+  # 목표 시각 + 30분에도 발송 완료 기록이 없으면 Slack 으로 알린다.
+  # (작업당 최대 6시간이라 대기 작업과 분리한다. 앞 작업이 실패해도 확인한다.)
+  check-delivery:
+    needs: wait-and-dispatch
+    if: ${{ !cancelled() && needs.wait-and-dispatch.outputs.target != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: read
+    defaults:
+      run:
+        working-directory: tracker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Alert Slack if the email is late
+        env:
+          PYTHONUNBUFFERED: "1"
+          SLOT: ${{ needs.wait-and-dispatch.outputs.slot }}
+          TARGET: ${{ needs.wait-and-dispatch.outputs.target }}
+          GITHUB_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPO: ${{ github.event.repository.name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          ISSUE_TITLE_BASE: "AI학습데이터 저작권 소송 모니터링"
+          ISSUE_LABEL: "ai-lawsuit-monitor"
+          ENABLE_EMAIL_SENDER: ${{ vars.ENABLE_EMAIL_SENDER || '0' }}
+          ENABLE_EMAIL_MORNING: ${{ vars.ENABLE_EMAIL_MORNING || '1' }}
+          ENABLE_EMAIL_EVENING: ${{ vars.ENABLE_EMAIL_EVENING || '1' }}
+          ENABLE_EMAIL_CONSOLIDATED: ${{ vars.ENABLE_EMAIL_CONSOLIDATED || '1' }}
+        run: python -m src.delivery_check

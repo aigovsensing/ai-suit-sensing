@@ -25,7 +25,7 @@ from .queries import COURTLISTENER_QUERIES
 from .trend import generate_trend_summary
 from .gemini import get_gemini_model_display_name
 from .email_sender import send_email_report
-from .report_email import publish_report, retry_unsent_report
+from .report_email import CONSOLIDATED_MARKER, publish_report, retry_unsent_report
 
 def main() -> None:
     # 0) 환경 변수 로드
@@ -469,7 +469,6 @@ def send_consolidated_email() -> None:
     issues = list_issues_by_label(owner, repo, gh_token, issue_label, state="all", per_page=50)
     by_title = {it.get("title"): it for it in issues}
 
-    CONSOLIDATED_MARKER = "<!-- consolidated-email-sent -->"
     issue_no = None
     comments: list[dict] = []
     target_date = now_kst

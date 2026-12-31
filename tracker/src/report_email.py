@@ -22,6 +22,9 @@ from .github_issue import create_comment, update_comment
 from .news_digest import to_email_markdown
 from .utils import debug_log
 
+# 통합 정리는 댓글 본문이 아니라 별도 댓글로 발송 완료를 기록한다(run.send_consolidated_email).
+CONSOLIDATED_MARKER = "<!-- consolidated-email-sent -->"
+
 _MARK_ATTEMPTS = 3
 _TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
@@ -37,6 +40,17 @@ def _is_trusted_author(comment: dict) -> bool:
         login == "github-actions[bot]"
         or comment.get("author_association") in _TRUSTED_ASSOCIATIONS
     )
+
+
+def delivery_state(comments: List[dict], report_type: str) -> str:
+    """이슈 댓글에 남은 발송 기록: "sent"(발송됨) / "pending"(게시만 됨) / "missing"(기록 없음)."""
+    bodies = [(c.get("body") or "").rstrip() for c in comments or [] if _is_trusted_author(c)]
+    if report_type == "consolidated":
+        return "sent" if any(CONSOLIDATED_MARKER in b for b in bodies) else "missing"
+    for state in ("sent", "pending"):
+        if any(b.endswith(_tag(report_type, state)) for b in bodies):
+            return state
+    return "missing"
 
 
 def _mark_sent(

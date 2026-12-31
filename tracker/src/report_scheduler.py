@@ -49,6 +49,8 @@ CRON_SLOTS = {
     "58 12 * * *": "consolidated",
 }
 
+_FAILED = ("failure", "cancelled", "timed_out", "startup_failure")
+
 MAX_WAIT = timedelta(hours=5, minutes=45)  # GitHub 작업 최대 6시간보다 짧게
 MAX_LATE = timedelta(hours=10)             # 이보다 늦었으면 그날 슬롯은 지난 것으로 본다
 
@@ -114,20 +116,27 @@ def _runs_or_empty(github, workflow: str, since: datetime) -> List[dict]:
         return []
 
 
+def is_first_run(slot: str, target: datetime, github, run_id: int) -> bool:
+    """이 목표 시각을 맡은 첫 실행인지 확인한다(지연 알림을 한 번만 보내기 위함)."""
+    return not any(
+        int(run["id"]) < run_id
+        and resolve_slot(run.get("display_title") or "") == slot
+        and run.get("conclusion") not in _FAILED
+        for run in _runs_or_empty(github, WORKFLOW_FILE, target - timedelta(hours=7))
+    )
+
+
 def run_slot(
     slot: str,
+    target: datetime,
     github,
     run_id: int,
     ref: str,
     now: Callable[[], datetime] = lambda: datetime.now(KST),
     sleep: Callable[[float], None] = time.sleep,
 ) -> str:
-    """슬롯을 처리하고 결과("dispatched"/"duplicate"/"already-ran"/"out-of-window")를 반환한다."""
+    """슬롯을 처리하고 결과("dispatched"/"duplicate"/"already-ran")를 반환한다."""
     workflow = SLOTS[slot][0]
-    target = pick_target(now(), target_hour(slot))
-    if target is None:
-        print(f"'{slot}' 목표 시각과 너무 멀어 실행하지 않습니다.")
-        return "out-of-window"
     print(f"'{slot}' 목표 시각: {target:%Y-%m-%d %H:%M} KST → {workflow}", flush=True)
 
     if now() < target:
@@ -143,7 +152,7 @@ def run_slot(
             sleep(min(remaining, 300))
 
     for run in _runs_or_empty(github, workflow, target):
-        if run.get("conclusion") not in ("failure", "cancelled", "timed_out", "startup_failure"):
+        if run.get("conclusion") not in _FAILED:
             print(f"목표 시각 이후 {workflow} 이(가) 이미 실행되어 건너뜁니다: {run.get('id')}")
             return "already-ran"
 
@@ -166,8 +175,20 @@ def main() -> int:
     if slot is None:
         print(f"[ERROR] 슬롯을 알 수 없습니다: {title!r}")
         return 1
+    target = pick_target(datetime.now(KST), target_hour(slot))
+    if target is None:
+        print(f"'{slot}' 목표 시각과 너무 멀어 실행하지 않습니다.")
+        return 0
+
     github = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"])
-    run_slot(slot, github, int(os.environ["GITHUB_RUN_ID"]), os.environ.get("TARGET_REF") or "main")
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    first = is_first_run(slot, target, github, run_id)
+    output = os.environ.get("GITHUB_OUTPUT")
+    if first and output:
+        # 실행 요청이 실패해도 지연 알림은 나가도록 먼저 기록한다.
+        with open(output, "a", encoding="utf-8") as f:
+            f.write(f"slot={slot}\ntarget={target.isoformat()}\n")
+    run_slot(slot, target, github, run_id, os.environ.get("TARGET_REF") or "main")
     return 0
 
 
