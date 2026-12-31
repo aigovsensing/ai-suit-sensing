@@ -1,0 +1,58 @@
+name: report-scheduler
+# 실행 이름으로 슬롯을 구분한다(report_scheduler.py resolve_slot). 형식을 바꾸지 말 것.
+run-name: ${{ github.event.schedule || inputs.slot }}
+
+# 조간 07:00 / 석간 21:00 / 통합 정리 23:00 (KST)에 맞춰 발송 워크플로를 실행한다.
+#
+# GitHub 예약 실행은 몇 시간씩 늦거나 누락되므로, 목표보다 일찍 시작해 기다린다.
+# 슬롯마다 cron 을 4개 두어 일부가 누락돼도 나머지가 맡는다. 자세한 동작은
+# tracker/src/report_scheduler.py 참고. cron 을 바꾸면 그 파일의 CRON_SLOTS 도 바꾼다.
+on:
+  schedule:
+    # 🗓️ 조간 (목표 KST 07:00)
+    - cron: "25 16 * * *" # KST 01:25
+    - cron: "5 18 * * *"  # KST 03:05
+    - cron: "35 19 * * *" # KST 04:35
+    - cron: "55 20 * * *" # KST 05:55
+    # 🧠 석간 (목표 KST 21:00)
+    - cron: "25 6 * * *"  # KST 15:25
+    - cron: "5 8 * * *"   # KST 17:05
+    - cron: "35 9 * * *"  # KST 18:35
+    - cron: "55 10 * * *" # KST 19:55
+    # 📑 통합 정리 (목표 KST 23:00)
+    - cron: "28 8 * * *"  # KST 17:28
+    - cron: "8 10 * * *"  # KST 19:08
+    - cron: "38 11 * * *" # KST 20:38
+    - cron: "58 12 * * *" # KST 21:58
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "기다렸다가 실행할 리포트"
+        type: choice
+        options: [morning, evening, consolidated]
+        required: true
+
+permissions:
+  contents: read
+  actions: write # 대상 워크플로 실행(workflow_dispatch)
+
+jobs:
+  wait-and-dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    defaults:
+      run:
+        working-directory: tracker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Wait until target time and dispatch
+        env:
+          PYTHONUNBUFFERED: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_TITLE: ${{ github.event.schedule || inputs.slot }}
+          TARGET_REF: ${{ github.event.repository.default_branch }}
+          MORNING_REPORT_HOUR: ${{ vars.MORNING_REPORT_HOUR || '7' }}
+          EVENING_REPORT_HOUR: ${{ vars.EVENING_REPORT_HOUR || '21' }}
+        run: python3 -m src.report_scheduler

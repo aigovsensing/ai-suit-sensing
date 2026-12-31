@@ -528,7 +528,7 @@ def send_consolidated_email() -> None:
 
 
 if __name__ == "__main__":
-    # 인자로 'consolidated-email'을 주면 통합 정리 이메일만 발송(KST 22시 별도 cron).
+    # 인자로 'consolidated-email'을 주면 통합 정리 이메일만 발송(KST 23시, 별도 워크플로).
     if len(sys.argv) > 1 and sys.argv[1] == "consolidated-email":
         send_consolidated_email()
     else:

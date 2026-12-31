@@ -2,11 +2,10 @@ name: consolidated-email
 
 # '📑 당일 소송건들 통합 정리 자료'를 이메일로 발송하는 전용 워크플로.
 #
-# 발송 시점: KST 22:40 (= UTC 13:40).
+# 발송 시점: KST 23:00. report-scheduler.yml 이 목표 시각에 맞춰 이 워크플로를 실행한다.
 #   - 석간뉴스는 KST 21시(EVENING_REPORT_HOUR 기본값) 실행에서 발송된다.
-#   - 통합 정리 자료는 그 이후인 KST 22:40 에 발송한다. 매시 정각(:00)은 GitHub
-#     Actions 예약 지연이 커 자정을 넘기기 쉬우므로, 분을 :40 으로 두고 자정까지
-#     여유(약 1h20m)를 둔다.
+#   - 아래 cron 은 백업이다. 석간이 늦었거나 메일 발송이 실패했으면 다시 시도하고,
+#     이미 발송됐으면 아무것도 하지 않는다.
 #
 # 안전장치(run.py send_consolidated_email):
 #   - '석간뉴스'가 이미 발행된 이슈에만 발송한다(순서 보장).
@@ -20,8 +19,17 @@ permissions:
 
 on:
   schedule:
-    - cron: "40 13 * * *" # KST 22:40 = UTC 13:40 (석간 KST 21시 발송 이후, 정각 회피)
+    - cron: "20 14 * * *" # KST 23:20
+    - cron: "50 14 * * *" # KST 23:50
+    - cron: "10 16 * * *" # KST 01:10
+    - cron: "10 18 * * *" # KST 03:10
+    - cron: "10 20 * * *" # KST 05:10
   workflow_dispatch: {}
+
+# 동시에 실행되면 둘 다 '미발송'으로 보고 중복 발송할 수 있으므로 한 번에 하나만 실행한다.
+concurrency:
+  group: consolidated-email
+  cancel-in-progress: false
 
 jobs:
   send:
