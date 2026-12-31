@@ -29,6 +29,10 @@ on:
       - "analyzer PR sweep (review & merge/close)"
       - "PR autopilot (auto approve/merge or close)"
       - "Review lawsuit data proposal"
+      # Pages 설정이 'Deploy from a branch(/docs)'이면 main 에 푸시할 때마다 GitHub 이 저장소의
+      # 옛 docs/ 로 사이트를 덮어쓴다. 그 배포가 끝나면 다시 확인해 최신 화면으로 되돌린다.
+      # (설정을 'GitHub Actions'로 바꾸면 이 이벤트는 더 이상 발생하지 않는다.)
+      - pages build and deployment
     types: [completed]
 
 # Pages 배포에 필요한 최소 권한
@@ -61,23 +65,24 @@ jobs:
       - name: Check deployable changes since last deploy
         id: check
         env:
-          GH_TOKEN: ${{ github.token }}
+          SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
           if [ "${{ github.event_name }}" != "workflow_run" ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          LAST=$(gh api "repos/${{ github.repository }}/actions/workflows/pages.yml/runs?status=success&per_page=1" \
-                   --jq '.workflow_runs[0].head_sha // empty')
-          if [ -z "$LAST" ] || ! git cat-file -e "$LAST^{commit}" 2>/dev/null; then
+          # 마지막 배포 기록이 아니라 '지금 공개된 화면'의 커밋과 비교한다. 다른 배포가 덮어썼어도 알 수 있다.
+          LIVE=$(curl -fsS --max-time 30 "$SITE/api/version.json?run=$GITHUB_RUN_ID" | jq -r '.commit // empty') || LIVE=""
+          if [ -z "$LIVE" ] || ! git cat-file -e "$LIVE^{commit}" 2>/dev/null; then
+            echo "공개된 화면의 버전을 알 수 없음 → 배포"
             echo "deploy=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --quiet "$LAST" HEAD -- dashboard/frontend dashboard/data dashboard/img \
+          if git diff --quiet "$LIVE" HEAD -- dashboard/frontend dashboard/data dashboard/img \
                dashboard/timeline dashboard/collector dashboard/scripts/build_pages.py \
                tracker/data/risky-open-datasets.csv .github/workflows/pages.yml; then
-            echo "마지막 배포($LAST) 이후 변경 없음 → 배포 생략"
+            echo "공개된 화면($LIVE)이 최신 → 배포 생략"
             echo "deploy=false" >> "$GITHUB_OUTPUT"
           else
-            echo "마지막 배포($LAST) 이후 변경 감지 → 배포"
+            echo "공개된 화면($LIVE) 이후 변경 있음 → 배포"
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -86,6 +91,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.built.outputs.commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -111,7 +118,10 @@ jobs:
             gemini-reports-
 
       - name: Build static site into docs/
-        run: python dashboard/scripts/build_pages.py --out docs
+        id: built
+        run: |
+          python dashboard/scripts/build_pages.py --out docs
+          echo "commit=$(jq -r .commit docs/api/version.json)" >> "$GITHUB_OUTPUT"
 
       # AI 월간 보고서 사전 생성. GEMINI_API_KEY 시크릿이 없으면 스크립트가 정상 no-op.
       # 실패해도 배포는 계속되도록 continue-on-error.
@@ -145,16 +155,24 @@ jobs:
       - name: Verify deployed site
         env:
           SITE: ${{ steps.deployment.outputs.page_url }}
+          COMMIT: ${{ needs.build.outputs.commit }}
         run: |
+          LIVE="" COUNT=""
           for attempt in 1 2 3 4 5; do
-            if curl -fsS --max-time 30 -o /dev/null "${SITE}" \
-              && COUNT=$(curl -fsS --max-time 60 "${SITE}api/cases.json" | jq -e '.data | length | select(. > 0)'); then
+            COUNT=$(curl -fsS --max-time 60 "${SITE}api/cases.json" | jq -e '.data | length | select(. > 0)') || COUNT=""
+            LIVE=$(curl -fsS --max-time 30 "${SITE}api/version.json?run=${GITHUB_RUN_ID}-${attempt}" | jq -r .commit) || LIVE=""
+            if [ -n "$COUNT" ] && [ "$LIVE" = "$COMMIT" ] && curl -fsS --max-time 30 -o /dev/null "${SITE}"; then
               echo "대시보드 정상: 사건 ${COUNT}건"
               echo "🌐 [대시보드](${SITE}) 정상 — 사건 ${COUNT}건" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            echo "확인 실패($attempt/5)"
+            echo "확인 실패($attempt/5): 공개 버전 ${LIVE:-없음}, 사건 ${COUNT:-없음}"
             sleep 15
           done
+          if [ -n "$COUNT" ] && [ -n "$LIVE" ]; then
+            # 화면은 열리지만 다른 배포가 덮어쓴 경우. 그 배포가 끝나면 이 워크플로가 다시 실행돼 되돌린다.
+            echo "::warning::공개된 화면이 방금 배포한 버전이 아닙니다. Settings → Pages → Source 를 'GitHub Actions'로 바꾸세요."
+            exit 0
+          fi
           echo "::error::배포된 대시보드가 열리지 않거나 사건 데이터가 비어 있습니다."
           exit 1
