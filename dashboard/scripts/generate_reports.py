@@ -26,6 +26,7 @@ generate_reports.py — AI 월간 보고서 정적 사전 생성기 (GitHub Page
     REPORT_TYPES            기본 "filing_date,last_update"
     REPORT_MAX_MONTHS       타입별 최신 N개월 (기본 24)
     REPORT_DATASET          특정 CSV 파일명(기본: 최신)
+    REPORT_TIME_BUDGET      이 시간(초)이 지나면 남은 달은 다음 실행으로 미룬다(0=제한 없음)
 
 주의: 프롬프트/폴백 로직은 dashboard/backend/main.py 의 generate_report 와
       동일해야 한다. 백엔드를 수정하면 이 파일도 함께 갱신할 것.
@@ -292,7 +293,15 @@ def main():
         "last_update": ["Last Update(업로드 시 제외)", "Last Update", "최근 업데이트"],
     }
 
-    generated = skipped = failed = 0
+    budget = float(os.environ.get("REPORT_TIME_BUDGET") or 0)
+    started = time.monotonic()
+
+    def save_manifest():
+        # 도중에 중단돼도 그때까지 만든 보고서를 다시 만들지 않도록 매번 저장한다.
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=0)
+
+    generated = skipped = failed = postponed = 0
     for rtype in types:
         col = find_col_in_df(date_cols.get(rtype, []), df)
         if not col:
@@ -317,6 +326,9 @@ def main():
             if manifest.get(mkey) == h and os.path.exists(out_path):
                 skipped += 1
                 continue
+            if budget and time.monotonic() - started > budget:
+                postponed += 1
+                continue
             md = generate_one(genai, df, filtered, month)
             if md is None:
                 failed += 1
@@ -324,12 +336,12 @@ def main():
             with open(out_path, "w", encoding="utf-8") as f:
                 json.dump({"report": md}, f, ensure_ascii=False)
             manifest[mkey] = h
+            save_manifest()
             generated += 1
 
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=0)
+    save_manifest()
 
-    print(f"[reports] 완료: 생성 {generated} · 캐시적중 {skipped} · 실패 {failed}")
+    print(f"[reports] 완료: 생성 {generated} · 캐시적중 {skipped} · 실패 {failed} · 다음 실행으로 미룸 {postponed}")
     return 0
 
 

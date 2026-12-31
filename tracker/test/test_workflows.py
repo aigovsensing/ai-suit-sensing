@@ -30,8 +30,8 @@ class WorkflowRulesTest(unittest.TestCase):
                 self.assertIn("workflow_dispatch", triggers(workflow), name)
 
     def test_workflow_run_refers_to_existing_names(self):
-        # 'pages build and deployment' 는 저장소 파일이 아니라 GitHub 이 만드는 워크플로다.
-        names = {w["name"] for w in WORKFLOWS.values()} | {"pages build and deployment"}
+        # 'pages-build-deployment' 는 저장소 파일이 아니라 GitHub 이 만드는 워크플로다.
+        names = {w["name"] for w in WORKFLOWS.values()} | {"pages-build-deployment"}
         for name, workflow in WORKFLOWS.items():
             sources = (triggers(workflow).get("workflow_run") or {}).get("workflows", [])
             self.assertLessEqual(set(sources), names, name)

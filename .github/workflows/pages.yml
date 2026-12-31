@@ -32,7 +32,7 @@ on:
       # Pages 설정이 'Deploy from a branch(/docs)'이면 main 에 푸시할 때마다 GitHub 이 저장소의
       # 옛 docs/ 로 사이트를 덮어쓴다. 그 배포가 끝나면 다시 확인해 최신 화면으로 되돌린다.
       # (설정을 'GitHub Actions'로 바꾸면 이 이벤트는 더 이상 발생하지 않는다.)
-      - pages build and deployment
+      - pages-build-deployment
     types: [completed]
 
 # Pages 배포에 필요한 최소 권한
@@ -109,11 +109,12 @@ jobs:
         run: python -m pip install --upgrade pip pandas google-generativeai
 
       # 사전 생성된 Gemini 월간 보고서를 실행 간에 보존(변경분만 재생성 → 쿼터 절약)
+      # 같은 키가 이미 있으면 저장되지 않으므로 실행마다 다른 키로 저장하고, 가장 최근 것을 복원한다.
       - name: Restore pre-generated reports cache
         uses: actions/cache@v5
         with:
           path: docs/api/report
-          key: gemini-reports-${{ hashFiles('dashboard/data/**') }}
+          key: gemini-reports-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             gemini-reports-
 
@@ -125,13 +126,16 @@ jobs:
 
       # AI 월간 보고서 사전 생성. GEMINI_API_KEY 시크릿이 없으면 스크립트가 정상 no-op.
       # 실패해도 배포는 계속되도록 continue-on-error.
+      # 보고서가 많이 밀려도 화면 배포가 늦어지지 않게 시간을 제한한다. 남은 달은 다음 배포에서 만든다.
       - name: Pre-generate AI monthly reports (Gemini)
         continue-on-error: true
+        timeout-minutes: 10
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           GEMINI_MODEL_FALLBACKS: ${{ vars.GEMINI_MODEL_FALLBACKS }}
           REPORT_MAX_MONTHS: ${{ vars.REPORT_MAX_MONTHS || '24' }}
+          REPORT_TIME_BUDGET: "300"
         run: python dashboard/scripts/generate_reports.py --out docs
 
       - name: Upload Pages artifact
