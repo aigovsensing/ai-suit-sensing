@@ -52,7 +52,8 @@ python -m src.run analyze --extracted-json tests/fixtures/sample_extracted.json 
 ### 2-A) 검토 방식 A — GitHub PR (권장)
 GitHub Actions(`.github/workflows/analyzer.yml`)가 위 분석을 실행하고,
 후보 CSV를 브랜치에 커밋해 **PR을 자동 생성**한다.
-- `.github/workflows/review-lawsuit-data-pr.yml`이 모든 갱신 제안을 자동 리뷰한다.
+- PR을 만든 직후 같은 워크플로가 자동 리뷰하고, 누락분은 `analyzer-pr-sweep.yml`이 매시간 처리한다.
+  특정 PR만 다시 검토하려면 `review-lawsuit-data-pr.yml`을 PR 번호로 수동 실행한다.
 - **Accept / merge**: 허용된 bot/계정의 `analyzer/*` 브랜치이고, 새 CSV 하나만 추가하며,
   23개 컬럼 스키마·System ID·No·PR 건수가 일치하고, 기존 레코드와 히스토리를
   삭제/개작하지 않으며, 변경 시각·출처 이슈·기준 CSV를 추적할 수 있을 때이다.

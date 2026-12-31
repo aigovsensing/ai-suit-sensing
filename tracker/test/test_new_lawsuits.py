@@ -151,7 +151,9 @@ class LookupFailureTest(unittest.TestCase):
     }
 
     def render(self, responses):
-        with patch.object(courtlistener.requests, "get", side_effect=responses):
+        # 쿼리마다 응답 하나씩 대응시키기 위해 재시도는 끈다(재시도는 test_retry.py 에서 확인).
+        with patch.object(courtlistener.requests, "get", side_effect=responses), \
+                patch.object(courtlistener, "send_with_retry", lambda send, **_: send()):
             return build_new_lawsuits_section(report_date="2026-12-31", lookback_days=3000)
 
     @staticmethod

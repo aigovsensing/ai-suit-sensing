@@ -23,8 +23,7 @@ from datetime import datetime, timezone
 from typing import List
 from zoneinfo import ZoneInfo
 
-import feedparser
-
+from .fetch import parse_feed
 from .utils import debug_log, parse_dt
 from .translate import translate_to_korean
 
@@ -102,11 +101,7 @@ def _fetch(queries: List[str], hl: str, gl: str, lang: str, lookback_days: int) 
         feed_url = _GOOGLE_NEWS_RSS.format(
             q=query.replace(" ", "%20"), hl=hl, gl=gl, lang=lang
         )
-        try:
-            feed = feedparser.parse(feed_url)
-        except Exception as e:
-            debug_log(f"[news_digest] RSS 파싱 실패 ({q}): {e}")
-            continue
+        feed = parse_feed(feed_url)
         debug_log(f"[news_digest] '{q}' → {len(feed.entries)}건")
         for e in feed.entries:
             raw_title = (getattr(e, "title", "") or "").strip()

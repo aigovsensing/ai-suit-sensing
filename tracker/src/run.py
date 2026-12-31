@@ -11,7 +11,7 @@ from .render import render_markdown
 from .github_issue import find_or_create_issue, create_comment, close_other_daily_issues
 from .github_issue import list_comments, list_issues_by_label
 from .slack import post_to_slack
-from .utils import debug_log, slugify_case_name
+from .utils import debug_log, env_int, log_warning, slugify_case_name, write_step_summary
 from .dedup import apply_deduplication
 from .courtlistener import (
     search_all_queries,
@@ -41,7 +41,7 @@ def main() -> None:
     base_title = os.environ.get("ISSUE_TITLE_BASE", "AI학습데이터 저작권 소송 모니터링")
     # CourtListener에 Date Filed 이후 늦게 등록되는 건도 놓치지 않도록
     # 기본 수집 범위를 6일로 유지한다. 필요하면 LOOKBACK_DAYS로 조정할 수 있다.
-    lookback_days = int(os.environ.get("LOOKBACK_DAYS", "6"))
+    lookback_days = env_int("LOOKBACK_DAYS", 6)
     
     # KST 기준 날짜 생성
     now_kst = datetime.now(ZoneInfo("Asia/Seoul"))
@@ -104,7 +104,7 @@ def main() -> None:
         n = record_dataset_catalog(hits, cl_docs)
         debug_log(f"데이터셋 카탈로그 갱신: 이번 실행 식별 {n}종")
     except Exception as e:
-        debug_log(f"데이터셋 카탈로그 갱신 실패(무시): {e}")
+        log_warning(f"데이터셋 카탈로그 갱신 실패(무시): {e}")
 
     docket_case_count = len(cl_cases)
     
@@ -130,6 +130,7 @@ def main() -> None:
     is_debug = os.environ.get("DEBUG") == "1"
     if not is_debug and len(lawsuits) == 0 and docket_case_count == 0:
         debug_log(f"데이터가 없으며 DEBUG=0이므로 리포트 생성 및 전송을 건너뜁니다. (News: 0, Cases: 0)")
+        write_step_summary(_run_summary(run_ts_kst, 0, 0, failed_queries))
         return
 
     # 3) 렌더링
@@ -253,7 +254,7 @@ def main() -> None:
                     owner, repo, gh_token, current_comments, "morning", issue_url, trend_days
                 )
         except Exception as e:
-            debug_log(f"Gemini 동향 요약 생성 중 오류 발생: {e}")
+            log_warning(f"조간뉴스 생성 중 오류 발생: {e}")
     else:
         # 이미 안내 메시지나 동향 요약이 있는지 확인
         trend_any_exists = any("AI학습데이터 소송 동향" in (c.get("body") or "") for c in current_comments)
@@ -320,7 +321,7 @@ def main() -> None:
                 # 이미 게시된 석간의 이메일이 실패했다면 이메일만 재발송한다.
                 retry_unsent_report(owner, repo, gh_token, fresh_comments, "evening", issue_url)
     except Exception as e:
-        debug_log(f"석간뉴스(당일 저녁) 생성 중 오류: {e}")
+        log_warning(f"석간뉴스(당일 저녁) 생성 중 오류: {e}")
 
     # 5) Slack 요약 전송
     # ============================================
@@ -421,11 +422,27 @@ def main() -> None:
         
         slack_body = "\n".join(slack_lines)
 
+    write_step_summary(_run_summary(
+        run_ts_kst, len(lawsuits), docket_case_count, failed_queries,
+        new=(new_news_count, new_cases_count), issue=(issue_no, issue_url),
+    ))
+
     try:
         post_to_slack(slack_webhook, slack_body)
         debug_log(f"Slack 전송 완료")
     except Exception as e:
-        debug_log(f"Slack 전송 실패: {e}")
+        log_warning(f"Slack 전송 실패: {type(e).__name__}")
+
+
+def _run_summary(run_ts, news, cases, failed_queries, new=None, issue=None) -> str:
+    """Actions 실행 결과 화면에 표시할 요약."""
+    rows = [("실행 시각", f"{run_ts} KST"), ("뉴스", f"{news}건"), ("법원 사건", f"{cases}건")]
+    if new:
+        rows.append(("새 소식", f"뉴스 {new[0]}건 · 사건 {new[1]}건"))
+    if failed_queries:
+        rows.append(("⚠️ CourtListener 검색 실패", f"{failed_queries}건"))
+    rows.append(("이슈", f"[#{issue[0]}]({issue[1]})" if issue else "수집된 데이터가 없어 게시하지 않음"))
+    return "## 📡 소송 모니터링\n\n| 항목 | 결과 |\n|---|---|\n" + "\n".join(f"| {k} | {v} |" for k, v in rows)
 
 
 def send_consolidated_email() -> None:

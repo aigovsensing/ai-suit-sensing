@@ -1,0 +1,57 @@
+name: health-check
+
+# 메일·수집에 필요한 외부 연결과 설정을 점검한다(tracker/src/health_check.py).
+# 메일을 보내거나 데이터를 바꾸지 않는다. 결과는 실행 화면의 Summary 에 표로 표시된다.
+# 실패하면 workflow-alert.yml 이 Slack 으로 알린다.
+on:
+  schedule:
+    - cron: "40 17 * * *" # KST 02:40, 조간(07:00) 전에 문제를 알 수 있도록 일찍 실행
+  push: # 점검 코드를 고치면 바로 확인한다
+    branches: [main]
+    paths:
+      - ".github/workflows/health-check.yml"
+      - "tracker/src/health_check.py"
+  workflow_dispatch:
+    inputs:
+      send_slack_test:
+        description: "Slack 테스트 메시지도 전송"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tracker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Check services and settings
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SEND_SLACK_TEST: ${{ inputs.send_slack_test }}
+          COURTLISTENER_TOKEN: ${{ secrets.COURTLISTENER_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD || secrets.SMTP_PASS || secrets.SMTP_PASSWORD }}
+          ISSUE_LABEL: "ai-lawsuit-monitor"
+          ENABLE_EMAIL_SENDER: ${{ vars.ENABLE_EMAIL_SENDER || '0' }}
+          ENABLE_EMAIL_MORNING: ${{ vars.ENABLE_EMAIL_MORNING || '1' }}
+          ENABLE_EMAIL_EVENING: ${{ vars.ENABLE_EMAIL_EVENING || '1' }}
+          ENABLE_EMAIL_CONSOLIDATED: ${{ vars.ENABLE_EMAIL_CONSOLIDATED || '1' }}
+        run: python -m src.health_check

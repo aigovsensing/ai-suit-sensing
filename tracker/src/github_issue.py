@@ -2,6 +2,7 @@ from __future__ import annotations
 import re
 import requests
 from typing import Dict, List
+from .retry import send_with_retry
 from .dedup import generate_consolidated_report
 
 def _headers(token: str) -> Dict[str, str]:
@@ -13,7 +14,7 @@ def _headers(token: str) -> Dict[str, str]:
 
 def find_or_create_issue(owner: str, repo: str, token: str, title: str, label: str) -> int:
     url = f"https://api.github.com/repos/{owner}/{repo}/issues"
-    r = requests.get(url, headers=_headers(token), params={"state": "open", "labels": label, "per_page": 50}, timeout=20)
+    r = send_with_retry(lambda: requests.get(url, headers=_headers(token), params={"state": "open", "labels": label, "per_page": 50}, timeout=20))
     r.raise_for_status()
     issues = r.json()
     for it in issues:
@@ -65,30 +66,30 @@ def find_or_create_issue(owner: str, repo: str, token: str, title: str, label: s
         ),
         "labels": [label]
     }    
-    r2 = requests.post(url, headers=_headers(token), json=payload, timeout=20)
+    r2 = send_with_retry(lambda: requests.post(url, headers=_headers(token), json=payload, timeout=20), idempotent=False)
     r2.raise_for_status()
     return int(r2.json()["number"])
 
 def create_comment(owner: str, repo: str, token: str, issue_number: int, body: str) -> dict:
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
-    r = requests.post(url, headers=_headers(token), json={"body": body}, timeout=20)
+    r = send_with_retry(lambda: requests.post(url, headers=_headers(token), json={"body": body}, timeout=20), idempotent=False)
     r.raise_for_status()
     return r.json() or {}
 
 def update_comment(owner: str, repo: str, token: str, comment_id: int, body: str) -> None:
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/comments/{comment_id}"
-    r = requests.patch(url, headers=_headers(token), json={"body": body}, timeout=20)
+    r = send_with_retry(lambda: requests.patch(url, headers=_headers(token), json={"body": body}, timeout=20))
     r.raise_for_status()
 
 def list_issues_by_label(owner: str, repo: str, token: str, label: str, state: str = "open", per_page: int = 50) -> list[dict]:
     url = f"https://api.github.com/repos/{owner}/{repo}/issues"
-    r = requests.get(url, headers=_headers(token), params={"state": state, "labels": label, "per_page": per_page}, timeout=20)
+    r = send_with_retry(lambda: requests.get(url, headers=_headers(token), params={"state": state, "labels": label, "per_page": per_page}, timeout=20))
     r.raise_for_status()
     return r.json() or []
 
 def close_issue(owner: str, repo: str, token: str, issue_number: int) -> None:
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}"
-    r = requests.patch(url, headers=_headers(token), json={"state": "closed"}, timeout=20)
+    r = send_with_retry(lambda: requests.patch(url, headers=_headers(token), json={"state": "closed"}, timeout=20))
     r.raise_for_status()
 
 def close_other_daily_issues(owner: str, repo: str, token: str, label: str, base_title: str, today_title: str, new_issue_number: int, new_issue_url: str) -> list[int]:
@@ -177,7 +178,7 @@ def close_other_daily_issues(owner: str, repo: str, token: str, label: str, base
 def comment_and_close_issue(owner: str, repo: str, token: str, issue_number: int, body: str) -> None:
     # 먼저 마무리 코멘트 작성
     url_c = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
-    rc = requests.post(url_c, headers=_headers(token), json={"body": body}, timeout=20)
+    rc = send_with_retry(lambda: requests.post(url_c, headers=_headers(token), json={"body": body}, timeout=20), idempotent=False)
     rc.raise_for_status()
     # 그 다음 이슈 Close
     close_issue(owner, repo, token, issue_number)
@@ -198,9 +199,9 @@ def list_comments(owner: str, repo: str, token: str, issue_number: int) -> list[
     comments: list[dict] = []
     page = 1
     while True:
-        r = requests.get(
+        r = send_with_retry(lambda: requests.get(
             url, headers=_headers(token), params={"per_page": 100, "page": page}, timeout=20
-        )
+        ))
         r.raise_for_status()
         batch = r.json() or []
         comments.extend(batch)

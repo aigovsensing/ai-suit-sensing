@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   autopilot:
+    timeout-minutes: 10
     # analyzer 데이터 제안 PR은 전용 리뷰어가 처리 → 제외
     if: >-
       ${{ !startsWith(github.event.pull_request.title, '소송 데이터 갱신 제안')

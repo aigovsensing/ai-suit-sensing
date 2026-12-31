@@ -85,9 +85,10 @@ flowchart LR
 | 단계 | 무인화 장치 | 사람 개입 |
 |---|---|---|
 | 📡 **센싱** | [`lawsuit-monitor.yml`](./.github/workflows/lawsuit-monitor.yml) — cron 이중·삼중 슬롯으로 지연·누락에도 그날 안에 발행 | 없음 |
-| 🧪 **분석·제안** | [`analyzer.yml`](./.github/workflows/analyzer.yml) — 매일 KST 10:00 이슈 분석 → 변경 제안 PR 자동 생성 | 없음 |
-| ✅ **검토·반영** | 제안 PR 생성 직후 **인라인 자동 리뷰** + [`analyzer-pr-sweep.yml`](./.github/workflows/analyzer-pr-sweep.yml)(누락분 안전망) + [`pr-autopilot.yml`](./.github/workflows/pr-autopilot.yml)(일반 PR) | 없음 (기계 검증) |
+| 🧪 **분석·제안** | [`analyzer.yml`](./.github/workflows/analyzer.yml) — 매일 KST 10:07 이슈 분석 → 변경 제안 PR 자동 생성 | 없음 |
+| ✅ **검토·반영** | 제안 PR 생성 직후 **인라인 자동 리뷰** + [`analyzer-pr-sweep.yml`](./.github/workflows/analyzer-pr-sweep.yml)(누락분 안전망). 일반 PR용 [`pr-autopilot.yml`](./.github/workflows/pr-autopilot.yml)은 GitHub가 공개 저장소에서 `pull_request_target`을 기본 차단해 현재 동작하지 않음 | 제안 PR은 없음 (기계 검증), 일반 PR은 직접 병합 |
 | 📊 **배포·시각화** | [`pages.yml`](./.github/workflows/pages.yml) — `main` push마다 GitHub Pages 자동 재빌드 / 운영 서버는 [`auto_pull.sh`](./dashboard/scripts/auto_pull.sh) cron(5분) | 없음 |
+| 🩺 **감시** | [`workflow-alert.yml`](./.github/workflows/workflow-alert.yml) — 자동 실행 실패 시 Slack 알림 / [`health-check.yml`](./.github/workflows/health-check.yml) — 매일 Gmail·CourtListener·Gemini 등 연결 점검 | 알림을 받으면 확인 |
 
 <details>
 <summary>왜 <b>인라인 + sweep</b> 이중 장치인가? (GitHub 트리거 제약 우회)</summary>
@@ -202,7 +203,7 @@ python -m src.run apply  proposals/changeset_<stamp>.json
 ```
 
 → [`.github/workflows/analyzer.yml`](./.github/workflows/analyzer.yml)가 후보 CSV PR을 생성하고,
-[`review-lawsuit-data-pr.yml`](./.github/workflows/review-lawsuit-data-pr.yml)가 스키마·정본 보존·건수·추적성을 자동 검증해 **merge=accept / close=reject**로 처리합니다.
+같은 워크플로의 인라인 리뷰와 [`analyzer-pr-sweep.yml`](./.github/workflows/analyzer-pr-sweep.yml)이 스키마·정본 보존·건수·추적성을 자동 검증해 **merge=accept / close=reject**로 처리합니다.
 자세한 내용은 [analyzer/README.md](./analyzer/README.md)와 [구현 계획서](./analyzer/implementation-plan.md).
 
 ---
@@ -464,6 +465,9 @@ ai-suit-sensing/
 │   ├── lawsuit-monitor.yml   # tracker 자동 센싱 (스케줄)
 │   ├── consolidated-email.yml # 📑 당일 소송건들 통합 정리 자료 이메일 (KST 23:00)
 │   ├── report-scheduler.yml  # ⏰ 조간·석간·통합 정리를 목표 시각에 실행
+│   ├── workflow-alert.yml    # 🚨 자동 실행 실패 시 Slack 알림
+│   ├── health-check.yml      # 🩺 외부 연결·설정 점검 (매일/수동)
+│   ├── tests.yml             # 단위 테스트·워크플로 문법 검사 (push/PR)
 │   ├── analyzer.yml      # analyzer 제안 → PR 생성 (수동/스케줄)
 │   └── pages.yml         # dashboard → GitHub Pages 빌드·배포 (main push)
 ├── LICENSE

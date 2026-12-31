@@ -1,0 +1,52 @@
+name: workflow-alert
+
+# 자동 실행이 실패하면 Slack 으로 알린다. 같은 실패가 이어지면 연속 1·3회째와 10회마다만
+# 알린다(tracker/src/workflow_alert.py). 워크플로를 추가하면 아래 목록에도 추가한다.
+on:
+  workflow_run:
+    workflows:
+      - lawsuit-monitor
+      - consolidated-email
+      - report-scheduler
+      - analyzer
+      - "analyzer PR sweep (review & merge/close)"
+      - deploy-dashboard-pages
+      - health-check
+      - tests
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  alert:
+    if: contains(fromJSON('["failure", "timed_out", "startup_failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tracker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install requests==2.32.3
+
+      - name: Alert Slack
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: python -m src.workflow_alert

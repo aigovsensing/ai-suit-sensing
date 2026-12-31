@@ -8,6 +8,7 @@ from typing import List, Dict, Optional
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .retry import send_with_retry
 from .utils import debug_log
 from .pdf_text import extract_pdf_text
 from .complaint_parse import (
@@ -144,13 +145,27 @@ def _headers() -> Dict[str, str]:
     return headers
 
 
+# 서비스 장애 때 요청마다 재시도하면 실행이 크게 길어지므로, 연속 실패가 쌓이면 한 번만 시도한다.
+_MAX_RETRYING_FAILURES = 3
+_consecutive_failures = 0
+
+
 def _get(url: str, params: Optional[dict] = None) -> Optional[dict]:
+    global _consecutive_failures
+    data = _get_once(url, params, attempts=1 if _consecutive_failures >= _MAX_RETRYING_FAILURES else 3)
+    _consecutive_failures = 0 if data is not None else _consecutive_failures + 1
+    return data
+
+
+def _get_once(url: str, params: Optional[dict], attempts: int) -> Optional[dict]:
     try:
         debug_log(f"GET {url}")
         debug_log(f"PARAMS length={len(str(params)) if params else 0}")
 
         # 🔥 FIX: CourtListener search는 반드시 GET 사용
-        r = requests.get(url, params=params, headers=_headers(), timeout=30)
+        r = send_with_retry(
+            lambda: requests.get(url, params=params, headers=_headers(), timeout=30), attempts=attempts
+        )
 
         if r.status_code in (401, 403):
             debug_log(f"AUTH ERROR {r.status_code} for {url}")           

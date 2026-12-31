@@ -19,20 +19,22 @@ on:
   # 매일 KST 10:00 자동 실행 — tracker(매시간 센싱)가 쌓은 이슈를 분석해
   # 변경 제안 PR을 생성한다. 반영 여부는 사람이 PR 검토로 결정(HITL).
   schedule:
-    - cron: "0 1 * * *"  # UTC 01:00 = KST 10:00
+    # 정각은 GitHub 예약 실행이 몰려 지연·누락이 잦으므로 피한다.
+    - cron: "7 1 * * *"  # UTC 01:07 = KST 10:07
 
 jobs:
   analyze:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: analyzer
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 

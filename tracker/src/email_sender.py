@@ -1,6 +1,7 @@
 import os
 import json
 import smtplib
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import markdown as md_lib
@@ -309,6 +310,29 @@ def _mask_secret(text) -> str:
     return out[:1500]
 
 
+def _connect_smtp(host: str, port: int, sender: str, password: str, attempts: int = 3) -> smtplib.SMTP:
+    """
+    SMTP 에 접속해 로그인한다. 접속이 끊기는 등 일시적인 오류는 재시도한다.
+
+    아직 메일을 보내기 전이라 재시도해도 중복 발송되지 않는다. 비밀번호 오류는 재시도하지 않는다.
+    """
+    for attempt in range(1, attempts + 1):
+        server = None
+        try:
+            server = smtplib.SMTP(host, port, timeout=20)
+            server.starttls()
+            server.login(sender, password)
+            return server
+        except (smtplib.SMTPException, OSError) as e:
+            if server is not None:
+                server.close()
+            if isinstance(e, smtplib.SMTPAuthenticationError) or attempt == attempts:
+                raise
+            print(f"[WARNING] SMTP 접속 실패({attempt}/{attempts}), 재시도합니다: {type(e).__name__}")
+            time.sleep(5 * attempt)
+    raise AssertionError("unreachable")
+
+
 def _report_email_failure_to_github(report_type, subject, recipients, error) -> None:
     """
     이메일 전송 실패 정보를 전용 GitHub 이슈에 댓글로 누적 기록한다.
@@ -450,9 +474,7 @@ def send_email_report(subject: str, content: str, report_type: str | None = None
     # ── SMTP 발송 (단일 sendmail로 중복 방지) ──────────────────
     try:
         debug_log(f"SMTP 서버 연결 중: {smtp_host}:{smtp_port}")
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as server:
-            server.starttls()
-            server.login(sender, smtp_password)
+        with _connect_smtp(smtp_host, smtp_port, sender, smtp_password) as server:
             debug_log(f"이메일 일괄 전송 요청 중: {clean_receivers} (제목: {subject})")
             server.sendmail(sender, clean_receivers, msg.as_string())
             debug_log(f"이메일 전송 성공: {clean_receivers}")
