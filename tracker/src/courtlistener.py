@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from .retry import send_with_retry
 from .utils import debug_log
 from .pdf_text import extract_pdf_text
+from .relevance import ai_related
 from .complaint_parse import (
     detect_causes,
     extract_ai_training_snippet,
@@ -33,7 +34,7 @@ COMPLAINT_KEYWORDS = [
 ]
 # "ANSWER to Complaint", "MOTION to Dismiss Complaint" 처럼 소장을 언급만 하는 문서
 _NOT_COMPLAINT_RE = re.compile(
-    r"^\W*(?:\w+\s+){0,2}?(?:answer|motion|order|response|reply|memorandum|opposition|stipulation|summons|"
+    r"^\W*(?:(?!complaint|petition)[\w'’.]+\s+){0,3}?(?:answer|motion|order|response|reply|memorandum|opposition|stipulation|summons|"
     r"declaration|certificate|proof|waiver|letter|brief|objection|minute)\b"
 )
 
@@ -455,7 +456,7 @@ def build_case_summaries_from_docket_numbers(docket_numbers: Dict[str, str]) -> 
     """{도켓번호: 기사의 사건명·제목}으로 사건을 찾는다.
 
     도켓번호는 법원마다 따로 매겨져 같은 번호의 무관한 사건이 함께 조회된다. 결과가 여러 건이면
-    기사에 당사자 이름이 나오는 사건만 쓴다.
+    기사에 당사자 이름이 나오는 사건만 쓴다. 한국어 기사처럼 이름을 대조할 수 없으면 AI·저작권 사건만 쓴다.
     """
     out = []
     for dn, context in docket_numbers.items():
@@ -464,7 +465,10 @@ def build_case_summaries_from_docket_numbers(docket_numbers: Dict[str, str]) -> 
             continue
         found = data.get("results", [])
         if len(found) > 1:
-            found = [d for d in found if _names_overlap(_safe_str(d.get("case_name")), context)]
+            found = [d for d in found if _names_overlap(_safe_str(d.get("case_name")), context)] or [
+                d for d in found
+                if "820" in _safe_str(d.get("nature_of_suit")) or ai_related(d.get("case_name"), d.get("cause"))
+            ]
         for d in found:
             did = d.get("id")
             if did:

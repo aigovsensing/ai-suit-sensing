@@ -27,6 +27,25 @@ from .gemini import get_gemini_model_display_name
 from .email_sender import send_email_report
 from .report_email import CONSOLIDATED_MARKER, publish_report, retry_unsent_report
 
+def _merge_hits(hits: list) -> list:
+    """같은 소송이 여러 검색어로 나오면 하나로 합친다. 찾은 문서(소장 등)는 모두 보존한다."""
+    merged = {}
+    for hit in hits:
+        # 이름이 같은 다른 소송(Doe v. OpenAI 등)이 합쳐지지 않도록 도켓 ID를 우선한다.
+        key = hit.get("docket_id") or (hit.get("caseName") or hit.get("title"), hit.get("docketNumber"), hit.get("absolute_url"))
+        old = merged.get(key)
+        if old:
+            documents = []
+            for doc in [*(old.get("recap_documents") or []), *(hit.get("recap_documents") or [])]:
+                if doc not in documents:
+                    documents.append(doc)
+            hit = {**old, **{k: v for k, v in hit.items() if v}}
+            if documents:
+                hit["recap_documents"] = documents
+        merged[key] = hit
+    return list(merged.values())
+
+
 def main() -> None:
     # 0) 환경 변수 로드
     owner = os.environ.get("GITHUB_OWNER")
@@ -58,12 +77,7 @@ def main() -> None:
     hits, failed_queries = search_all_queries(COURTLISTENER_QUERIES, days=lookback_days)
     
     # 중복 제거
-    dedup = {}
-    for h in hits:
-        # 이름이 같은 다른 소송(Doe v. OpenAI 등)이 합쳐지지 않도록 도켓 ID를 우선한다.
-        key = h.get("docket_id") or (h.get("caseName") or h.get("title"), h.get("docketNumber"), h.get("absolute_url"))
-        dedup[key] = h
-    hits = list(dedup.values())
+    hits = _merge_hits(hits)
 
     cl_docs = build_complaint_documents_from_hits(hits, days=lookback_days)
     # RECAP 도켓(사건) 요약: "법원 사건(도켓) 확인 건수"로 사용

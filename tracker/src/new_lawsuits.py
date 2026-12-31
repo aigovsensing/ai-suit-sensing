@@ -92,15 +92,17 @@ def _unconfirmed_list(cases: List[dict]) -> List[str]:
     """AI 단서를 찾지 못한 소송은 버리지 않고 한 줄씩 접어서 보여 준다."""
     if not cases:
         return []
-    lines = ["", f"<details><summary>AI 관련 단서를 찾지 못한 검색 결과 {len(cases)}건 (참고용)</summary>", ""]
+    lines = ["", f"<details><summary>AI 관련 단서를 찾지 못한 검색 결과 {len(cases)}건 (참고용)</summary>", "<ul>"]
     for c in cases:
-        title = _md_escape(" ".join(filter(None, [
+        # 메일 변환기는 <details> 안의 Markdown 을 바꾸지 않으므로 HTML 로 쓴다.
+        title = html.escape(" ".join(filter(None, [
             (c.get("caseName") or "미확인").strip(), f"({c['docketNumber']})" if c.get("docketNumber") else ""])))
         rel = c.get("docket_absolute_url") or ""
         url = (BASE + rel) if rel.startswith("/") else rel
         nature = html.escape((c.get("suitNature") or "").strip())
-        lines.append(f"* {f'[{title}]({url})' if url else title} — {c['_date_filed']}{f', {nature}' if nature else ''}")
-    return [*lines, "", "</details>"]
+        link = f'<a href="{html.escape(url)}">{title}</a>' if url else title
+        lines.append(f"<li>{link} — {c['_date_filed']}{f', {nature}' if nature else ''}</li>")
+    return [*lines, "</ul>", "</details>", ""]
 
 
 def _resolve_lookback(lookback_days: Optional[int]) -> int:

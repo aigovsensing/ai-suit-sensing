@@ -11,12 +11,12 @@ import re
 # 소송에 이름이 나오는 것만으로 AI 관련으로 볼 수 있는 회사. Google·Meta·Amazon 처럼
 # 다른 사업이 큰 회사는 넣지 않는다.
 _COMPANIES = (
-    r"open\s?ai|anthropic|\bx\.?ai\b|super ?intelligence corp|midjourney|stability ai|perplexity|suno\b|"
+    r"open\s?ai|\banthropic|\bx\.?ai\b|super ?intelligence corp|midjourney|stability ai|perplexity|suno\b|"
     r"\budio\b|uncharted labs|eleven ?labs|runway ai|character\.?(?:ai| technologies)|cohere\b|databricks|"
-    r"mosaicml|eleuther|hugging ?face|deepseek|mistral ai|\bnvidia\b|inflection ai|scale ai|clearview|lovo\b"
+    r"mosaicml|eleuther|hugging ?face|deepseek|mistral ai|\bnvidia\b|inflection ai|scale ai|clearview ai|\blovo\b"
 )
 _TERMS = (
-    r"artificial intelligence|generative|machine[- ]learning|deep[- ]?learning|neural network|chatbot|chatgpt|"
+    r"artificial intelligence|\bgenerative|machine[- ]learning|deep[- ]?learning|neural network|chatbot|chatgpt|"
     r"\bgpt-?\d|\bllms?\b|language models?|foundation models?|diffusion model|training data|deep ?fake|"
     r"voice clon|\bllama\b|stable diffusion|copilot|facial recognition|"
     r"\btrain(?:s|ed|ing)?\b[^.]{0,80}\b(?:models?|algorithms?)\b|\bmodels?\b[^.]{0,40}\btrain(?:ed|ing)\b|"
