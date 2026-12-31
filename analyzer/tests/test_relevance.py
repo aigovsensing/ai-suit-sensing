@@ -13,8 +13,9 @@ def rec(title, docket="", **kw):
 
 
 def test_same_rules_as_tracker():
-    files = [ROOT / project / "src" / "relevance.py" for project in ("tracker", "analyzer")]
-    assert files[0].read_text(encoding="utf-8") == files[1].read_text(encoding="utf-8")
+    texts = {(ROOT / folder / "relevance.py").read_text(encoding="utf-8")
+             for folder in ("tracker/src", "analyzer/src", "dashboard/collector")}
+    assert len(texts) == 1
 
 
 def test_unrelated_case_is_recognised():

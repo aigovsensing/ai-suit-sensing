@@ -4,7 +4,7 @@ CourtListener 검색은 의미 검색 + 최신순이라 항공권 담합, 특허
 함께 나온다. 여기서는 '단서가 있는가'만 본다. 단서가 없다고 무관하다고 확정하지는 않으므로
 호출하는 쪽은 결과를 버리지 말고 따로 표시하거나 기록해야 한다.
 
-tracker/src/relevance.py 와 analyzer/src/relevance.py 는 내용이 같아야 한다(테스트로 확인).
+tracker/src, analyzer/src, dashboard/collector 의 relevance.py 는 내용이 같아야 한다(테스트로 확인).
 """
 import re
 

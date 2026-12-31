@@ -196,6 +196,10 @@ body.dark .dataset-name { color:#fca5a5; }
 .insight h3 { margin: 10px 0 8px; font-size: 14px; font-weight: 800; }
 .insight p { margin: 0; font-size: 13px; color: var(--dim); line-height: 1.7; }
 
+.scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 4px 0; font-size: 13px; }
+.scope button { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 999px; padding: 6px 14px; font: inherit; cursor: pointer; }
+.scope button[aria-pressed="true"] { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 700; }
+.scope small { color: var(--dim); flex: 1 1 320px; }
 .section-title { font-size: 15px; font-weight: 800; margin: 26px 4px 12px; }
 footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 34px;
          border-top: 1px solid var(--border); padding-top: 18px; }
@@ -231,6 +235,13 @@ footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 3
 
   <div id="loading">데이터 로딩 중…</div>
   <div id="board" style="display:none;">
+
+    <div class="scope" role="group" aria-label="집계 기준">
+      <span>집계 기준</span>
+      <button type="button" id="scopeAll" onclick="setScope('all')"></button>
+      <button type="button" id="scopeAi" onclick="setScope('ai')"></button>
+      <small>등록된 정보에 AI 관련 표현이나 AI 기업명이 있는 사건만 골라 볼 수 있습니다. 표현이 없다고 해서 무관한 사건으로 확정된 것은 아닙니다.</small>
+    </div>
 
     <div class="section-title">💡 핵심 인사이트 (데이터 자동 산출)</div>
     <div class="insights" id="insights"></div>
@@ -358,9 +369,9 @@ const parseD = s => { const d = new Date(String(s||"").trim()); return isNaN(d) 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const safeUrl = s => /^https?:\/\//i.test(String(s || "").trim()) ? String(s).trim() : "";
 
-// 등록된 주소가 없는 미국 연방 사건은 사건번호로 CourtListener 를 검색하게 한다.
 /* 수집 시각(20261228_0752)은 날짜로 보여 준다. */
 const fmtUpdate = r => ((r.last_update || "").trim() || (r.result || "").trim()).replace(/^(\d{4})(\d{2})(\d{2})(_\d+)?$/, "$1-$2-$3");
+// 등록된 주소가 없는 미국 연방 사건은 사건번호로 CourtListener 를 검색하게 한다.
 const caseLink = r => {
   if (safeUrl(r.url)) return safeUrl(r.url);
   const no = (String(r.case_no || "").match(/\b\d:\d{2}-[a-z]{2}-\d{3,5}\b/i) || [])[0];
@@ -368,7 +379,7 @@ const caseLink = r => {
     ? `https://www.courtlistener.com/?type=r&q=${encodeURIComponent(`docketNumber:"${no}"`)}` : "";
 };
 
-let ALL = [], DATASETS = [], FILE = "";
+let CASES = [], ALL = [], DATASETS = [], FILE = ""; // CASES=등록된 전체, ALL=현재 집계 기준에 맞는 사건
 let page = 1, pageSize = 15; // 게시판: 기본 15건씩, 선택폼(5~1000)으로 조절
 let datasetPage = 1, datasetPageSize = 10;
 
@@ -400,7 +411,7 @@ async function boot() {
     if (!files.length) throw new Error("데이터 파일이 없습니다.");
     FILE = files[0]; // 최신 파일 (이름 역순 정렬 = 최신순)
     const res = await (await fetch(`/api/cases?file_name=${encodeURIComponent(FILE)}`)).json();
-    ALL = (res.data || []).map(r => ({ ...r, _d: parseD(r.file_date), _kind: STATUS_KIND(r.status) }));
+    CASES = ALL = (res.data || []).map(r => ({ ...r, _d: parseD(r.file_date), _kind: STATUS_KIND(r.status) }));
     try {
       const datasetRes = await (await fetch("api/risky-open-datasets.json")).json();
       DATASETS = datasetRes.data || [];
@@ -414,9 +425,23 @@ async function boot() {
   }
 }
 
+/* 집계 기준 전환: 숫자·그래프·목록·파일 저장이 모두 같은 사건을 쓴다. */
+function setScope(scope) {
+  const ai = CASES.filter(r => r.ai_related);
+  if (!ai.length) scope = "all";
+  ALL = scope === "ai" ? ai : CASES;
+  localStorage.setItem("overview-scope", scope);
+  [["scopeAll", "all", `전체 ${CASES.length}건`], ["scopeAi", "ai", `AI 단서 있음 ${ai.length}건`]].forEach(([id, name, label]) => {
+    const btn = document.getElementById(id);
+    btn.textContent = label;
+    btn.setAttribute("aria-pressed", String(name === scope));
+  });
+  page = 1;
+  renderTicker(); renderKpis(); renderYearChart(); renderDefChart();
+  renderGeo(); renderDonut(); renderTable(); renderInsights();
+}
 function render() {
-  initDatasetTable(); renderTicker(); renderKpis(); renderYearChart(); renderDefChart();
-  renderGeo(); renderDonut(); initTable(); renderInsights();
+  initDatasetTable(); initTable(); setScope(localStorage.getItem("overview-scope") === "ai" ? "ai" : "all");
   document.getElementById("foot").innerHTML =
     '<a href="https://github.com/aigovsensing/ai-suit-sensing/" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:6px;justify-content:center;">'
     + '<svg height="16" width="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path></svg>'
@@ -653,7 +678,6 @@ function initTable() {
     page = 1;
     renderTable();
   });
-  renderTable();
 }
 function gotoPage(p) { page = p; renderTable(); }
 function filteredCases() {
@@ -701,7 +725,7 @@ function exportData(kind) {
       (r.related_cases || []).map(c => c.name).join(" | ")])
   };
   return {
-    title: "전체 소송 목록", filename: "ai-lawsuit-cases",
+    title: ALL === CASES ? "전체 소송 목록" : "소송 목록 (AI 단서 있음)", filename: "ai-lawsuit-cases",
     headers: ["소송번호","소송명","원고","피고","국가","상태","소송제기일","최근 업데이트","URL"],
     rows: filteredCases().map(r => [r.case_no || "", r.case_name || "", r.plaintiff || "", r.defendant || "",
       r.country || "", r.status || "", fmtDate(r._d) || r.file_date || "", fmtUpdate(r), caseLink(r) || ""])

@@ -7,6 +7,8 @@ CSV 는 사람과 LLM 이 함께 채우므로 같은 뜻의 값이 여러 표기
 import re
 from collections import Counter
 
+from collector.relevance import ai_related
+
 _COUNTRIES = {
     "미국": ("us", "usa", "u.s.", "u.s.a.", "united states", "united states of america", "미합중국"),
     "한국": ("kr", "korea", "south korea", "republic of korea", "대한민국"),
@@ -147,6 +149,10 @@ def status_group(value):
     return {"종결": "사건 종결", "판결": "판결 선고", "진행 중": "진행중"}.get(text, text)
 
 
+_EVIDENCE_FIELDS = ("case_name", "plaintiff", "defendant", "reason", "summary", "history", "result",
+                    "remarks", "target_data", "target_product")
+
+
 def annotate(cases):
     """화면과 통계가 똑같은 분류를 쓰도록 분류 결과를 각 소송에 붙인다."""
     spelling = {}
@@ -157,6 +163,7 @@ def annotate(cases):
         case["claim_group"] = _group(case.get("reason"), CLAIM_GROUPS, "기타")
         case["data_group"] = _group(case.get("target_data"), DATA_GROUPS, "Other")
         case["status_group"] = status_group(case.get("status"))
+        case["ai_related"] = ai_related(*(case.get(field) for field in _EVIDENCE_FIELDS))
         for name in case["defendants"]:
             spelling.setdefault(name.lower(), Counter())[name] += 1
     # 대소문자만 다른 회사명은 가장 많이 쓰인 표기로 통일한다.

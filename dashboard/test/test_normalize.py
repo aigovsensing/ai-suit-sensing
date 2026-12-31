@@ -75,3 +75,12 @@ class MapPageTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_ai_related_flag():
+    ai, other = annotate([
+        {"case_name": "Doe v. Medical Center", "defendant": "Medical Center", "summary": "used patient records to train its AI models"},
+        {"case_name": "Smith v. Novo Nordisk A/S", "defendant": "Novo Nordisk", "url": "https://example.com/ai/1"},
+    ])
+    assert ai["ai_related"] is True
+    assert other["ai_related"] is False
