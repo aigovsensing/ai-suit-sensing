@@ -1,7 +1,10 @@
 import os
 from unittest.mock import patch
 
+import pytest
+
 from src.extract import (
+    QuotaExhausted,
     _fallback_models,
     _is_permanent_billing_error,
     _is_rate_limit_error,
@@ -49,5 +52,6 @@ def test_depleted_credit_does_not_try_the_remaining_model_chain(monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setattr("src.extract._MIN_CALL_INTERVAL_SEC", 0)
 
-    assert extract_with_llm("issue text") == []
+    with pytest.raises(QuotaExhausted):
+        extract_with_llm("issue text")
     assert calls == ["gemini-3.5-flash-lite"]

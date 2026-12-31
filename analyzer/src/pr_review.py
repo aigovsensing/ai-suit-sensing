@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import csv_store as cs
+from .identity import dockets_conflict, same_docket_case
 
 
 TITLE_RE = re.compile(
@@ -114,6 +115,9 @@ def validate_proposal(
         new = cand_by_id.get(sid)
         if not new:
             continue
+        if dockets_conflict(old[cs.COL_DOCKET], new[cs.COL_DOCKET]):
+            _fail(result, f"System ID {sid}의 소송번호가 다른 소송으로 바뀌었습니다: "
+                          f"{old[cs.COL_DOCKET]} → {new[cs.COL_DOCKET]}")
         if old[cs.COL_NO] != new[cs.COL_NO]:
             _fail(result, f"System ID {sid}의 No가 변경됐습니다.")
         if not new[cs.COL_HISTORY].startswith(old[cs.COL_HISTORY]):
@@ -130,8 +134,14 @@ def validate_proposal(
 
     expected_nos = list(range(base.max_no() + 1, base.max_no() + len(new_ids) + 1))
     actual_nos: list[int] = []
+    by_docket: dict[str, list[dict[str, str]]] = {}
+    for row in candidate.records:
+        by_docket.setdefault(cs.normalize_docket(row[cs.COL_DOCKET]), []).append(row)
     for sid in new_ids:
         row = cand_by_id[sid]
+        docket = cs.normalize_docket(row[cs.COL_DOCKET])
+        if docket and any(r is not row and same_docket_case(r, row) for r in by_docket[docket]):
+            _fail(result, f"신규 System ID {sid}의 소송번호가 이미 있습니다: {docket}")
         if not row[cs.COL_NO].isdigit():
             _fail(result, f"신규 System ID {sid}의 No가 숫자가 아닙니다.")
         else:

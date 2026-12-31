@@ -22,9 +22,14 @@ on:
     # 정각은 GitHub 예약 실행이 몰려 지연·누락이 잦으므로 피한다.
     - cron: "7 1 * * *"  # UTC 01:07 = KST 10:07
 
+# 두 실행이 같은 정본 CSV 를 기준으로 제안하면 한쪽 변경이 사라지므로 한 번에 하나만 실행한다.
+concurrency:
+  group: analyzer
+  cancel-in-progress: false
+
 jobs:
   analyze:
-    timeout-minutes: 30
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -104,3 +109,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python -m analyzer.src.pr_review --pr "${{ steps.create_pr.outputs.pr_number }}"
+
+      # 성공한 부분은 위에서 이미 반영했다. 실패를 '변경 없음'과 구분해 알림이 가도록 실행을 실패로 끝낸다.
+      - name: Fail if some issues could not be analyzed
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          path = "proposals/last_run.json"
+          run = json.load(open(path)) if os.path.exists(path) else {}
+          if run.get("failed_chunks"):
+              sys.exit(f"::error::이슈 묶음 {run['total_chunks']}개 중 {run['failed_chunks']}개를 분석하지 못했습니다.")
+          PY

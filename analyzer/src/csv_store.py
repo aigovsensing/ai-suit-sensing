@@ -82,17 +82,33 @@ LEGACY_HEADER_ALIASES: Dict[str, str] = {
 }
 
 
+_FEDERAL_DOCKET_RE = re.compile(r"(?<!\d)(\d{1,2}):(?:20)?(\d{2})-?([a-z]{2,4})-?(\d{3,6})(?!\d)")
+
+
+def federal_docket(value: str) -> str:
+    """값에서 미국 연방 도켓번호를 찾아 '3:26-cv-02642' 형태로 반환한다. 없으면 빈 문자열.
+
+    "3:26-cv-02642-LJC", "3:26‑cv‑02935"(특수 하이픈), "1:2026cv05536" 같은 표기를 모두 흡수한다.
+    """
+    text = re.sub(r"[\u2010-\u2015\u2212]", "-", (value or "").lower())
+    m = _FEDERAL_DOCKET_RE.search(re.sub(r"\s+", "", text))
+    return f"{m[1]}:{m[2]}-{m[3]}-{m[4].zfill(5)}" if m else ""
+
+
 def normalize_docket(value: str) -> str:
     """도켓번호를 비교용으로 정규화한다.
 
     예) " 5:26-CV-06206 " -> "5:26-cv-06206"
-    공백 제거, 소문자화, 양끝 잡문자 제거.
+    연방 도켓번호는 판사 이니셜이나 괄호 설명을 떼고 핵심 번호만 남긴다.
     """
     if not value:
         return ""
-    v = value.strip().lower()
-    v = re.sub(r"\s+", "", v)
-    return v
+    docket = federal_docket(value)
+    if docket:
+        return docket
+    v = re.sub(r"\s+", "", value.strip().lower())
+    # "-", "소송번호 미공개" 처럼 숫자가 없는 값은 번호가 아니다.
+    return v if re.search(r"\d", v) else ""
 
 
 def empty_record() -> Dict[str, str]:

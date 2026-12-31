@@ -14,6 +14,7 @@ import copy
 import datetime as _dt
 import json
 import os
+import re
 import sys
 
 import yaml
@@ -42,6 +43,31 @@ def _now_iso() -> str:
 def load_config(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def _issue_limit(limit: int, base_path: str, today: _dt.date | None = None) -> int:
+    """며칠간 갱신이 없었다면(실행 실패 등) 그동안의 이슈까지 거슬러 읽는다. 최대 7건."""
+    m = re.search(r"aisuit_(\d{8})", os.path.basename(base_path))
+    if not m:
+        return limit
+    gap = ((today or _dt.date.today()) - _dt.datetime.strptime(m[1], "%Y%m%d").date()).days
+    return max(limit, min(gap + 2, 7))
+
+
+def _extract_all(chunks: list, cfg: dict) -> tuple:
+    """(추출 레코드, 실패한 묶음 수). 일부가 실패해도 나머지 결과는 살린다."""
+    extracted, failed = [], 0
+    for i, text in enumerate(chunks):
+        try:
+            extracted.extend(extract.extract(text, llm_enabled=cfg["llm"]["enabled"], model=cfg["llm"]["model"]))
+        except extract.QuotaExhausted as exc:
+            failed += len(chunks) - i
+            print(f"::warning::{exc}. 남은 {len(chunks) - i}개 묶음을 건너뜁니다.")
+            break
+        except extract.ExtractionError as exc:
+            failed += 1
+            print(f"::warning::이슈 분석 실패({i + 1}/{len(chunks)}): {exc}")
+    return extracted, failed
 
 
 def _resolve(p: str) -> str:
@@ -80,31 +106,35 @@ def cmd_analyze(args) -> int:
         gh = cfg["github"]
         bundles = ingest.fetch_issues(
             gh["owner"], gh["repo"], gh["issue_label"],
-            state=gh.get("issue_state", "all"), limit=args.limit,
+            state=gh.get("issue_state", "all"), limit=_issue_limit(args.limit, base_path),
         )
         if not bundles:
             print("[i] 분석할 이슈가 없습니다.")
             return 0
         source_issue = bundles[0].url
-        texts = [b.full_text() for b in bundles]
+        texts = [chunk for b in bundles for chunk in b.chunks()]
 
     # 2) 추출
-    extracted = []
-    for t in texts:
-        extracted.extend(
-            extract.extract(t, llm_enabled=cfg["llm"]["enabled"], model=cfg["llm"]["model"])
-        )
-    return _finish_analyze(cfg, base, base_path, extracted, source_issue, args)
+    extracted, failed = _extract_all(texts, cfg)
+    return _finish_analyze(cfg, base, base_path, extracted, source_issue, args, failed, len(texts))
 
 
-def _finish_analyze(cfg, base, base_path, extracted, source_issue, args) -> int:
+def _finish_analyze(cfg, base, base_path, extracted, source_issue, args, failed=0, total=0) -> int:
     """추출 이후 단계: 대조 → 제안 생성 → (옵션) 후보 CSV."""
     data_dir = _resolve(cfg["data_dir"])
     proposals_dir = _resolve(cfg["proposals_dir"])
     print(f"[i] 추출된 소송 레코드: {len(extracted)}건")
 
-    # 3) 대조
+    # 3) 대조 — 사건명이 없으면 어느 소송인지 알 수 없으므로 뺀다.
+    usable = [r for r in extracted if (r.get(cs.COL_TITLE) or "").strip()]
     results = matcher.classify(extracted, base, fuzzy_threshold=cfg["matching"]["fuzzy_threshold"])
+
+    # 필수값(국가)이 빈 신규 1건 때문에 PR 전체가 거절되지 않도록 그 레코드만 뺀다.
+    incomplete = [r for r in results if r.type == "NEW" and not (r.extracted.get(cs.COL_COUNTRY) or "").strip()]
+    results = [r for r in results if r not in incomplete]
+    skipped = len(extracted) - len(usable) + len(incomplete)
+    if skipped:
+        print(f"::warning::필수값(사건명·국가)이 없는 레코드 {skipped}건을 제외했습니다.")
 
     # 4) 제안 생성
     changeset = csmod.build_changeset(
@@ -154,6 +184,8 @@ def _finish_analyze(cfg, base, base_path, extracted, source_issue, args) -> int:
         "min_confidence": min_confidence,
         "auto_merge_threshold": auto_threshold,
         "auto_merge": auto_merge,
+        "failed_chunks": failed,
+        "total_chunks": total,
     }
     with open(os.path.join(proposals_dir, "last_run.json"), "w", encoding="utf-8") as f:
         json.dump(last_run, f, ensure_ascii=False, indent=2)

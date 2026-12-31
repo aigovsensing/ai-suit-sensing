@@ -50,8 +50,8 @@ def apply_changeset(
 
         elif p["type"] == "UPDATE":
             target = (
-                docket_idx.get(cs.normalize_docket(p.get("match_key", "")))
-                or sysid_idx.get(str(p.get("target_system_id", "")).strip())
+                sysid_idx.get(str(p.get("target_system_id", "")).strip())
+                or docket_idx.get(cs.normalize_docket(p.get("match_key", "")))
                 or no_idx.get(str(p.get("target_no", "")).strip())
             )
             if target is None:
