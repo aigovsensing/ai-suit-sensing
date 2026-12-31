@@ -155,14 +155,14 @@ def close_other_daily_issues(owner: str, repo: str, token: str, label: str, base
                 else:
                     from .dedup import get_consolidated_data
                     from .trend import generate_daily_report_from_data
-                    u_news, u_cases, _ = get_consolidated_data(comments)
+                    u_news, u_cases, meta = get_consolidated_data(comments)
 
                     # 석간뉴스 날짜는 '닫히는 이슈' 제목의 날짜와 동일해야 한다.
                     # 이슈 제목 형식: "{base_title} (YYYY-MM-DD Weekday)"
                     m_date = re.search(r"\d{4}-\d{2}-\d{2}", t)
                     report_date = m_date.group(0) if m_date else None
 
-                    daily_summary = generate_daily_report_from_data(u_news, u_cases, report_date=report_date)
+                    daily_summary = generate_daily_report_from_data(u_news, u_cases, report_date=report_date, meta=meta)
                     if daily_summary:
                         # 3개 카테고리(1.Gemini 요약 / 2.국내외 기사 / 3.신규 소송) 일관 구조로 조립.
                         # 이 경로(이슈 Close 시점)에는 CourtListener 검색 결과(hits)가 없으므로

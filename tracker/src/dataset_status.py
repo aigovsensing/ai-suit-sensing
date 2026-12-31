@@ -327,7 +327,7 @@ def _line_for_name(text: str, name: str) -> str:
 
 def _source_link_from_line(line: str, fallback: str) -> str:
     """표 행의 소장/사건 링크를 우선하고, 없으면 GitHub 댓글 링크를 사용한다."""
-    links = re.findall(r"\[[^]]*\]\((https?://[^)]+)\)", line or "", re.I)
+    links = re.findall(r"(?<!!)\[[^]]*\]\((https?://[^)]+)\)", line or "", re.I)
     preferred = next(
         (url for url in links if "courtlistener.com" in url or "/complaint" in url.lower()),
         None,

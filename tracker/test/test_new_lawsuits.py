@@ -28,8 +28,8 @@ class NewLawsuitsDatasetTest(unittest.TestCase):
             report_date="2026-12-01",
             lookback_days=1,
             hits=[
-                self._hit(docket_id=1, caseName="On Boundary", dateFiled="2026-11-30"),
-                self._hit(docket_id=1, caseName="On Boundary", dateFiled="2026-12-01"),
+                self._hit(docket_id=1, caseName="On Boundary AI", dateFiled="2026-11-30"),
+                self._hit(docket_id=1, caseName="On Boundary AI", dateFiled="2026-12-01"),
                 self._hit(docket_id=2, caseName="Too Old", dateFiled="2026-11-29"),
                 self._hit(docket_id=3, caseName="No Date", dateFiled=None),
             ],
@@ -147,7 +147,7 @@ class LookupFailureTest(unittest.TestCase):
     """HTTP 응답 수준에서, 조회 실패와 '0건'이 다르게 표시되는지 확인한다."""
 
     HIT = {
-        "docket_id": 1, "caseName": "Found v. Case", "docketNumber": "1", "dateFiled": "2026-12-31",
+        "docket_id": 1, "caseName": "Found v. OpenAI", "docketNumber": "1", "dateFiled": "2026-12-31",
     }
 
     def render(self, responses):
@@ -164,7 +164,7 @@ class LookupFailureTest(unittest.TestCase):
 
     def test_zero_results_is_not_reported_as_failure(self):
         body = self.render([self.response() for _ in COURTLISTENER_QUERIES])
-        self.assertIn("신규 접수된 소송이 없습니다", body)
+        self.assertIn("신규 접수된 AI 관련 소송이 없습니다", body)
         self.assertNotIn("⚠️", body)
 
     def test_total_failure_is_not_reported_as_zero(self):
@@ -178,7 +178,7 @@ class LookupFailureTest(unittest.TestCase):
         ok = len(COURTLISTENER_QUERIES) - 1
         body = self.render([self.response(500)] + [self.response(results=[self.HIT])] * ok)
         self.assertIn(f"{ok + 1}건 중 1건이 실패", body)
-        self.assertIn("Found v. Case", body)
+        self.assertIn("Found v. OpenAI", body)
         body = self.render([self.response(500)] + [self.response()] * ok)
         self.assertIn("조회된 범위에서는", body)
 

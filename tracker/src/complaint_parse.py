@@ -105,6 +105,7 @@ _GENERIC_DATASET_WORDS = {
     "new", "large", "massive", "huge", "entire", "original", "full", "whole",
     "training", "test", "evaluation", "source", "raw", "internal", "synthetic",
     "image", "text", "audio", "video", "music", "song", "track", "book", "books",
+    "ai", "what", "which", "researcher", "researchers", "torrented", "scraped", "stolen", "content",
     "this", "that", "such", "our", "its", "their", "his", "her", "dataset", "datasets",
 }
 
@@ -120,7 +121,8 @@ def extract_dataset_names(text: str) -> List[str]:
     # 알려지지 않은 ``Name Dataset`` 표기도 보존한다. 일반명인 "the dataset"이나
     # "training dataset"은 특정 데이터셋을 가리키지 않으므로 제외한다.
     generic = re.compile(
-        r"\b([A-Z][A-Za-z0-9_.-]*(?:\s+[A-Z][A-Za-z0-9_.-]*){0,3}\s+"
+        # 문장 끝(". ")을 넘어 이어 붙이지 않는다. "U.S." 같은 약어의 마침표는 허용한다.
+        r"\b([A-Z][A-Za-z0-9_.-]*(?:(?<![a-z0-9]\.)(?<!AI\.)\s+[A-Z][A-Za-z0-9_.-]*){0,3}\s+"
         r"(?:[Dd]ata[\s-]?[Ss]et|Data\s+Set))\b",
     )
     ignored = {"the dataset", "a dataset", "training dataset", "source dataset", "image dataset", "text dataset"}

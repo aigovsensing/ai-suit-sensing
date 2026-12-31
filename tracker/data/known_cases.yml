@@ -1,7 +1,6 @@
 - match:
     any:
       - "Bartz"
-      - "Anthropic"
       - "Project Panama"
   enrich:
     country: "미국"

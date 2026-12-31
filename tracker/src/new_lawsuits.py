@@ -3,7 +3,7 @@ from __future__ import annotations
 신규 소송 제기 현황 (New Lawsuits) 모듈 — 리포트의 "3." 카테고리.
 
 courtlistener.com 검색 결과에서 **Date Filed(소장 접수일)**를 기준으로, 최근
-N일(LOOKBACK_DAYS) 이내에 '신규 접수'된 'AI 학습데이터 저작권' 관련 소송만
+N일(LOOKBACK_DAYS) 이내에 '신규 접수'된 AI 관련 단서가 있는 소송을
 골라 마크다운 섹션으로 렌더링한다.
 
 판단 기준(사용자 요구사항):
@@ -26,6 +26,7 @@ from typing import List, Optional
 from .utils import debug_log
 from .queries import COURTLISTENER_QUERIES
 from .courtlistener import search_all_queries, BASE
+from .relevance import ai_related
 from .complaint_parse import dataset_url, extract_dataset_allegation, extract_dataset_names
 
 
@@ -74,6 +75,32 @@ def _nature_display(suit_nature: str) -> str:
     if "820" in val:
         return f'<span style="color:#d32f2f;font-weight:700;">🔴 {safe}</span>'
     return f"<b>{safe}</b>"
+
+
+def _is_ai_case(hit: dict) -> bool:
+    """검색 결과(사건명·소장 발췌·본문)에 AI 관련 단서가 있는지 본다."""
+    documents = [d for d in hit.get("recap_documents") or [] if isinstance(d, dict)]
+    texts = [
+        h.get(field) for h in [hit, *documents]
+        for field in ("caseName", "cause", "plain_text", "snippet", "text", "description", "short_description",
+                      "extracted_ai_snippet", "pdf_text_snippet", "complaint_pdf_text")
+    ]
+    return ai_related(*texts) or bool(hit.get("related_datasets"))
+
+
+def _unconfirmed_list(cases: List[dict]) -> List[str]:
+    """AI 단서를 찾지 못한 소송은 버리지 않고 한 줄씩 접어서 보여 준다."""
+    if not cases:
+        return []
+    lines = ["", f"<details><summary>AI 관련 단서를 찾지 못한 검색 결과 {len(cases)}건 (참고용)</summary>", ""]
+    for c in cases:
+        title = _md_escape(" ".join(filter(None, [
+            (c.get("caseName") or "미확인").strip(), f"({c['docketNumber']})" if c.get("docketNumber") else ""])))
+        rel = c.get("docket_absolute_url") or ""
+        url = (BASE + rel) if rel.startswith("/") else rel
+        nature = html.escape((c.get("suitNature") or "").strip())
+        lines.append(f"* {f'[{title}]({url})' if url else title} — {c['_date_filed']}{f', {nature}' if nature else ''}")
+    return [*lines, "", "</details>"]
 
 
 def _resolve_lookback(lookback_days: Optional[int]) -> int:
@@ -198,11 +225,13 @@ def build_new_lawsuits_section(
                 item["_date_filed"] = date_val
                 by_key[key] = item
 
-        cases = sorted(by_key.values(), key=lambda x: x["_date_filed"], reverse=True)
+        found = sorted(by_key.values(), key=lambda x: x["_date_filed"], reverse=True)
+        cases = [c for c in found if _is_ai_case(c)]
+        unconfirmed = _unconfirmed_list([c for c in found if not _is_ai_case(c)])
 
         intro = (
             f"> courtlistener.com에서 **Date Filed(소장 접수일) 기준 최근 {lookback_days}일 이내** "
-            "신규 접수된 'AI 학습데이터 저작권' 관련 소송입니다. (참고: 'Last Updated'가 아니라 "
+            "신규 접수된 소송 중 사건명·소장에서 AI 관련 단서가 확인된 소송입니다. (참고: 'Last Updated'가 아니라 "
             "'Date Filed' 값으로 신규 여부를 판단합니다.)"
         )
 
@@ -213,8 +242,8 @@ def build_new_lawsuits_section(
             # 모두 실패했다면 소송 유무를 알 수 없으므로 '없습니다'라고 쓰지 않는다.
             if failed_queries < total_queries:
                 scope = "조회된 범위에서는 " if notice else ""
-                blocks.append(f"_{scope}최근 {lookback_days}일 이내 신규 접수된 소송이 없습니다._")
-            return "\n\n".join(blocks)
+                blocks.append(f"_{scope}최근 {lookback_days}일 이내 신규 접수된 AI 관련 소송이 없습니다._")
+            return "\n\n".join(blocks) + "\n".join(["", *unconfirmed])
 
         lines: List[str] = ["\n\n".join(blocks), "", f"* **총 {len(cases)}건**", ""]
         for i, c in enumerate(cases, 1):
@@ -241,7 +270,7 @@ def build_new_lawsuits_section(
                 lines.append(f"   - Cause: {cause}")
             lines.append(f"   - 관련 데이터셋: {_related_datasets(c)}")
 
-        return "\n".join(lines)
+        return "\n".join(lines + unconfirmed)
     except Exception as e:
         print(f"[ERROR] '신규 소송 제기 현황' 생성 실패: {type(e).__name__}: {e}")
         return (

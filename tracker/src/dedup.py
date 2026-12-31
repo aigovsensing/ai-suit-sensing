@@ -70,10 +70,16 @@ def parse_table(section_md: str) -> Tuple[List[str], List[List[str]], Tuple[str,
 
     return header_cols, parsed_rows, (header, separator)
 
+# 제목 앞에 붙는 분류 배지(![News](https://img.shields.io/...)). 제목·주소로 읽으면
+# 분류가 같은 기사가 모두 '중복'으로 처리되므로 먼저 떼어낸다.
+_BADGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_LINK_RE = re.compile(r"\[(.+?)\]\((https?://[^)\s]+)\)")
+
 def extract_article_title(cell: str) -> str:
     """Markdown 링크 셀에서 제목 텍스트를 추출합니다."""
-    # 예: "📝 [Title](URL)" -> "Title"
-    m = re.search(r"\[([^\]]+)\]", cell)
+    # 예: "📝 ![News](배지) [[단독] Title](URL)" -> "[단독] Title"
+    cell = _BADGE_RE.sub("", cell)
+    m = _LINK_RE.search(cell) or re.search(r"\[([^\]]+)\]", cell)
     if m:
         return m.group(1).strip()
     # 링크 형식이 아니면 아이콘 등을 제거하고 반환
@@ -83,10 +89,15 @@ def extract_article_title(cell: str) -> str:
 
 def extract_article_url(cell: str) -> str | None:
     """Markdown 링크 셀에서 URL을 추출합니다."""
-    m = re.search(r"\((https?://[^\)]+)\)", cell)
+    m = re.search(r"\((https?://[^\)]+)\)", _BADGE_RE.sub("", cell))
     if m:
         return m.group(1).split("&hl=")[0]
     return None
+
+def docket_key(cell: str) -> str:
+    """도켓 셀의 중복 판단 키. 도켓번호는 법원마다 겹치므로 링크에 든 도켓 ID를 우선한다."""
+    m = re.search(r"/docket/(\d+)/", cell)
+    return f"docket:{m.group(1)}" if m else extract_article_title(cell)
 
 def apply_deduplication(md: str, comments: List[dict]) -> tuple[str, int, int]:
     """
@@ -126,9 +137,9 @@ def apply_deduplication(md: str, comments: List[dict]) -> tuple[str, int, int]:
         if "도켓번호" in h_cases:
             idx = h_cases.index("도켓번호")
             for r in r_cases:
-                docket_key = extract_article_title(r[idx])
-                if docket_key:
-                    base_docket_set.add(docket_key)
+                key = docket_key(r[idx])
+                if key:
+                    base_docket_set.add(key)
 
         # Docs 처리
         docs_section_base = extract_section(body, "📄 Cases: 법원 문서 기반")
@@ -342,10 +353,9 @@ def apply_deduplication(md: str, comments: List[dict]) -> tuple[str, int, int]:
         non_skip_rows = []
 
         for r in c_rows:
-            docket_val = r[docket_idx]
-            docket_key = extract_article_title(docket_val)
-            if docket_key in base_docket_set:
-                debug_log(f"Skipping duplicate Case (based on Docket): {r[case_idx]} ({docket_key})")
+            key = docket_key(r[docket_idx])
+            if key in base_docket_set:
+                debug_log(f"Skipping duplicate Case (based on Docket): {r[docket_idx]} ({key})")
             else:
                 non_skip_rows.append(r)
                 new_docket_count += 1
@@ -445,7 +455,8 @@ def get_consolidated_data(comments: List[dict]) -> tuple[dict, dict, dict]:
                 meta["case_header"], meta["case_sep"] = m_cases
                 meta["case_cols"] = h_cases
             for r in r_cases:
-                if r[idx] not in unique_cases: unique_cases[r[idx]] = r
+                key = docket_key(r[idx]) or r[idx]
+                if key not in unique_cases: unique_cases[key] = r
     
     return unique_news, unique_cases, meta
 

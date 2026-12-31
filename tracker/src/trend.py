@@ -5,7 +5,34 @@ from typing import List
 from .extract import Lawsuit
 from .courtlistener import CLCaseSummary
 from .gemini import get_gemini_summary
+from .dedup import extract_article_title, extract_article_url
+from .relevance import ai_related
 from .utils import debug_log
+
+
+# 메인 리포트 표의 열 순서(render.py). 열은 이름으로 찾고, 헤더를 받지 못했을 때만 이 순서를 쓴다.
+NEWS_COLUMNS = ["No.", "기사일자", "제목", "소송번호", "관련 데이터셋", "조건 (주요 키워드)", "소송사유", "감지 레벨⬇️", "중복건수"]
+CASE_COLUMNS = ["No.", "상태", "케이스명", "도켓번호", "Nature", "관련 데이터셋", "감지 레벨⬇️", "소송이유"]
+
+
+def _cell(row, columns, name):
+    index = columns.index(name) if name in columns else -1
+    return row[index] if 0 <= index < len(row) else ""
+
+
+def ensure_title(summary: str, title: str, marker: str) -> str:
+    """요약 첫머리에 정해진 제목을 보장한다.
+
+    조간·석간이 이미 나갔는지는 제목으로 판단한다. Gemini 가 제목을 바꿔 쓰면 실행할 때마다
+    같은 리포트를 다시 게시하고 메일도 다시 보내게 된다.
+    """
+    summary = summary.strip()
+    if title in summary:
+        return summary
+    first, _, rest = summary.partition("\n")
+    if first.startswith("#") and marker in first:
+        summary = rest.strip()
+    return f"{title}\n\n{summary}"
 
 
 def _morning_fallback(lawsuits, cl_cases, lookback_days, report_date):
@@ -38,10 +65,21 @@ def _morning_fallback(lawsuits, cl_cases, lookback_days, report_date):
 """
 
 
-def _daily_fallback(news_data, case_data, report_date):
+def _daily_fallback(news_data, case_data, report_date, news_cols, case_cols):
     """외부 생성형 API 장애 시에도 이메일 본문을 완성하는 당일 요약."""
-    news = [f"* **{r[1] or '제목 미확인'}** — {r[2] or '내용 확인 필요'} (감지레벨: {r[6] or '미분류'})" for r in news_data.values()]
-    cases = [f"* **{r[2] or '사건명 미확인'}** (도켓 {r[3] or '미확인'}, Nature: {r[4] or '미확인'}) — {r[6] or '소송이유 확인 필요'}" for r in case_data.values()]
+    news = []
+    for r in news_data.values():
+        title = extract_article_title(_cell(r, news_cols, "제목")) or "제목 미확인"
+        url = extract_article_url(_cell(r, news_cols, "제목"))
+        news.append(
+            f"* **{f'[{title}]({url})' if url else title}** ({_cell(r, news_cols, '기사일자') or '날짜 미확인'}) — "
+            f"{_cell(r, news_cols, '소송사유') or '내용 확인 필요'} (감지레벨: {_cell(r, news_cols, '감지 레벨⬇️') or '미분류'})"
+        )
+    cases = [
+        f"* **{_cell(r, case_cols, '케이스명') or '사건명 미확인'}** (도켓 {_cell(r, case_cols, '도켓번호') or '미확인'}, "
+        f"Nature: {_cell(r, case_cols, 'Nature') or '미확인'}) — {_cell(r, case_cols, '소송이유') or '소송이유 확인 필요'}"
+        for r in case_data.values()
+    ]
     return f"""## 🧠 (석간뉴스: {report_date}) 당일 AI학습데이터 소송건 요약
 
 ## 1. 당일 AI 학습데이터 소송 건 요약 (출처: 수집 데이터 자동 정리)
@@ -64,6 +102,9 @@ def generate_trend_summary(lawsuits: List[Lawsuit], cl_cases: List[CLCaseSummary
     """
     수집된 뉴스 및 소송 데이터를 기반으로 Gemini를 통해 주요 동향 요약을 생성합니다.
     """
+    # AI 와 무관한 검색 결과가 요약에 섞이지 않게 한다(표와 '3. 신규 소송'에는 그대로 남는다).
+    cl_cases = [c for c in cl_cases if ai_related(c.case_name, c.cause, c.extracted_causes, c.extracted_ai_snippet)]
+
     # 데이터 요약 구성 (출처 URL 포함)
     news_context = ""
     for idx, s in enumerate(lawsuits, 1):
@@ -123,21 +164,33 @@ def generate_trend_summary(lawsuits: List[Lawsuit], cl_cases: List[CLCaseSummary
     if not summary:
         return ""
         
-    return summary.strip()
+    title = f"## 🗓️ (조간뉴스: {today_kst}) {lookback_days}일간의 AI학습데이터 소송 동향"
+    return ensure_title(summary, title, "조간뉴스")
 
-def generate_daily_report_from_data(news_data: dict, case_data: dict, report_date: str | None = None) -> str:
+def generate_daily_report_from_data(
+    news_data: dict, case_data: dict, report_date: str | None = None, meta: dict | None = None
+) -> str:
     """
     당일 취합된 뉴스 및 소송 데이터를 기반으로 Gemini를 통해 당일 리포트를 요약합니다.
     (취합 댓글 분석용)
     """
+    news_cols = (meta or {}).get("news_cols") or NEWS_COLUMNS
+    case_cols = (meta or {}).get("case_cols") or CASE_COLUMNS
+    case_data = {k: r for k, r in case_data.items() if ai_related(*r)}
     news_lines = []
-    for k, r in news_data.items():
-        news_lines.append(f"- {r[1]} | {r[2]} | {r[5]} (감지레벨: {r[6]})")
-    
+    for r in news_data.values():
+        cell = _cell(r, news_cols, "제목")
+        news_lines.append(
+            f"- {_cell(r, news_cols, '기사일자')} | {extract_article_title(cell)} | 사유: {_cell(r, news_cols, '소송사유')} "
+            f"(감지레벨: {_cell(r, news_cols, '감지 레벨⬇️')}) | 출처: {extract_article_url(cell) or '-'}"
+        )
+
     case_lines = []
-    for k, r in case_data.items():
-        # r[2]는 케이스명, r[3]은 도켓번호, r[4]는 Nature, r[6]은 소송이유, r[5]는 감지레벨
-        case_lines.append(f"- {r[2]} (도켓: {r[3]}) | Nature: {r[4]} | 소송이유: {r[6]} (감지레벨: {r[5]})")
+    for r in case_data.values():
+        case_lines.append(
+            f"- {_cell(r, case_cols, '케이스명')} (도켓: {_cell(r, case_cols, '도켓번호')}) | Nature: {_cell(r, case_cols, 'Nature')} | "
+            f"소송이유: {_cell(r, case_cols, '소송이유')} (감지레벨: {_cell(r, case_cols, '감지 레벨⬇️')})"
+        )
 
     # 날짜는 닫히는 GitHub 이슈 제목과 동일해야 하므로 호출부에서 전달받는다(없으면 KST 오늘로 폴백).
     today_kst = report_date or datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d")
@@ -179,10 +232,11 @@ def generate_daily_report_from_data(news_data: dict, case_data: dict, report_dat
 5. 제공된 데이터에 기반하되, 학습된 지식과 전문적인 통찰력을 담아 심도 있게 구성하세요.
 """
     debug_log(f"Gemini 당일 요약 리포트 생성 중 (데이터: 뉴스 {len(news_lines)}건, 소송 {len(case_lines)}건)")
-    fallback = _daily_fallback(news_data, case_data, today_kst)
+    fallback = _daily_fallback(news_data, case_data, today_kst, news_cols, case_cols)
     summary = get_gemini_summary(prompt, fallback_text=fallback)
     if not summary:
         summary = fallback
+    summary = ensure_title(summary, f"## 🧠 (석간뉴스: {today_kst}) 당일 AI학습데이터 소송건 요약", "석간뉴스")
     
     # [추가] 지브리 스타일 이미지 생성 제어 (환경 변수 확인)
     image_gen_enabled = os.environ.get("GEMINI_DAILY_REPORT_IMAGEGEN") == "1"

@@ -60,7 +60,8 @@ def main() -> None:
     # 중복 제거
     dedup = {}
     for h in hits:
-        key = (h.get("absolute_url") or h.get("url") or "") + "|" + (h.get("caseName") or h.get("title") or "")
+        # 이름이 같은 다른 소송(Doe v. OpenAI 등)이 합쳐지지 않도록 도켓 ID를 우선한다.
+        key = h.get("docket_id") or (h.get("caseName") or h.get("title"), h.get("docketNumber"), h.get("absolute_url"))
         dedup[key] = h
     hits = list(dedup.values())
 
@@ -74,7 +75,10 @@ def main() -> None:
     lawsuits = build_lawsuits_from_news(news, known, lookback_days=lookback_days)
 
     # 2-1) 뉴스 테이블의 소송번호(도켓번호)로 RECAP 도켓/문서 확장
-    docket_numbers = [s.case_number for s in lawsuits if (s.case_number or "").strip() and s.case_number != "미확인"]
+    docket_numbers = {}
+    for s in lawsuits:
+        if (s.case_number or "").strip() and s.case_number != "미확인":
+            docket_numbers[s.case_number] = f"{docket_numbers.get(s.case_number, '')} {s.case_title} {s.article_title}"
     extra_cases = build_case_summaries_from_docket_numbers(docket_numbers)
 
     # 2-2) 소송번호가 없더라도, '소송제목'(추정 케이스명)으로 도켓 확장
@@ -297,9 +301,9 @@ def main() -> None:
             if not evening_already:
                 from .dedup import get_consolidated_data
                 from .trend import generate_daily_report_from_data
-                u_news, u_cases, _ = get_consolidated_data(fresh_comments)
+                u_news, u_cases, meta = get_consolidated_data(fresh_comments)
                 daily_summary = generate_daily_report_from_data(
-                    u_news, u_cases, report_date=now_kst.strftime('%Y-%m-%d')
+                    u_news, u_cases, report_date=now_kst.strftime('%Y-%m-%d'), meta=meta
                 )
                 if daily_summary:
                     # 3개 카테고리(1.Gemini 요약 / 2.국내외 기사 / 3.신규 소송) 일관 구조로 조립.

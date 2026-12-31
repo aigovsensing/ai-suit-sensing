@@ -31,6 +31,16 @@ COMPLAINT_KEYWORDS = [
     "petition",
     "class action complaint",
 ]
+# "ANSWER to Complaint", "MOTION to Dismiss Complaint" 처럼 소장을 언급만 하는 문서
+_NOT_COMPLAINT_RE = re.compile(
+    r"^\W*(?:\w+\s+){0,2}?(?:answer|motion|order|response|reply|memorandum|opposition|stipulation|summons|"
+    r"declaration|certificate|proof|waiver|letter|brief|objection|minute)\b"
+)
+
+
+def _is_complaint(description: str) -> bool:
+    desc = (description or "").lower()
+    return any(k in desc for k in COMPLAINT_KEYWORDS) and not _NOT_COMPLAINT_RE.match(desc)
 
 # =====================================================
 # Dataclasses
@@ -428,13 +438,34 @@ def _pick_docket_id(hit: dict) -> Optional[int]:
 # Builders
 # =====================================================
 
-def build_case_summaries_from_docket_numbers(docket_numbers: List[str]) -> List[CLCaseSummary]:
+_NAME_NOISE = {
+    "the", "and", "of", "et", "al", "inc", "llc", "ltd", "corp", "corporation", "co", "company", "in", "re", "v", "vs",
+    "미확인", "united", "states", "ai", "usa", "group", "news",
+}
+
+
+def _names_overlap(case_name: str, text: str) -> bool:
+    """사건 당사자 이름이 기사 내용에 하나라도 나오는지 본다."""
+    def words(value: str) -> set:
+        return {w for w in re.findall(r"[^\W_]+", (value or "").lower()) if len(w) > 1} - _NAME_NOISE
+    return bool(words(case_name) & words(text))
+
+
+def build_case_summaries_from_docket_numbers(docket_numbers: Dict[str, str]) -> List[CLCaseSummary]:
+    """{도켓번호: 기사의 사건명·제목}으로 사건을 찾는다.
+
+    도켓번호는 법원마다 따로 매겨져 같은 번호의 무관한 사건이 함께 조회된다. 결과가 여러 건이면
+    기사에 당사자 이름이 나오는 사건만 쓴다.
+    """
     out = []
-    for dn in docket_numbers:
+    for dn, context in docket_numbers.items():
         data = _get(DOCKETS_LIST_URL, params={"docket_number": dn})
         if not data:
             continue
-        for d in data.get("results", []):
+        found = data.get("results", [])
+        if len(found) > 1:
+            found = [d for d in found if _names_overlap(_safe_str(d.get("case_name")), context)]
+        for d in found:
             did = d.get("id")
             if did:
                 s = build_case_summary_from_docket_id(int(did))
@@ -446,7 +477,10 @@ def build_case_summaries_from_docket_numbers(docket_numbers: List[str]) -> List[
 def build_case_summaries_from_case_titles(case_titles: List[str]) -> List[CLCaseSummary]:
     out = []
     for ct in case_titles:
-        hits = search_recent_documents(ct, days=365, max_results=5)
+        hits = [
+            h for h in search_recent_documents(ct, days=365, max_results=5)
+            if _names_overlap(_safe_str(h.get("caseName") or h.get("case_name")), ct)
+        ]
         out.extend(build_case_summaries_from_hits(hits))
     return out
 
@@ -563,7 +597,7 @@ def build_complaint_documents_from_hits(
         
         for d in docs:
             desc = _safe_str(d.get("description")).lower()
-            if not any(k in desc for k in COMPLAINT_KEYWORDS):
+            if not _is_complaint(desc):
                 debug_log(f"skipped non-complaint doc: {desc[:60]}")                
                 continue
 
@@ -703,7 +737,7 @@ def build_case_summary_from_docket_id(docket_id: int) -> Optional[CLCaseSummary]
     for d in recap_docs:
         debug_log(f"checking RECAP doc: {d.get('description')}")        
         desc = _safe_str(d.get("description")).lower()
-        if any(k in desc for k in COMPLAINT_KEYWORDS):
+        if _is_complaint(desc):
             complaint_doc = d
             break
 

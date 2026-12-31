@@ -57,6 +57,11 @@ def fetch_page_text(url: str, timeout: int = 15) -> tuple[str, str, BeautifulSou
         debug_log(f"fetch_page_text failed: {url}, error: {e}")
         return "", url, None
 
+def _plausible(d: datetime) -> bool:
+    """미래이거나 너무 과거(2000년 이전)인 날짜를 거른다."""
+    return d.year > 2000 and d < datetime.now(timezone.utc) + timedelta(days=2)
+
+
 def extract_publication_date(soup: BeautifulSoup | None, text: str = "", url: str = "") -> datetime | None:
     """HTML의 메타 태그나 JSON-LD, URL, 본문 텍스트 등에서 기사 발행일을 추출합니다."""
     if not soup:
@@ -72,13 +77,13 @@ def extract_publication_date(soup: BeautifulSoup | None, text: str = "", url: st
         "dc.date", "dc.date.issued", "date", "pubdate",
         "sailthru.date", "parsely-pub-date", "bt:pubDate",
         "article:published", "published_time", "release_date",
-        "last-modified", "last_modified", "og:updated_time", "article:modified_time"
     ]
     for prop in properties:
         meta = soup.find("meta", property=prop) or soup.find("meta", attrs={"name": prop})
         if meta and meta.get("content"):
             dt = parse_dt(meta["content"])
-            if dt: found_dates.append(dt)
+            # 발행일 태그가 있으면 관련 기사 날짜 등 다른 후보는 보지 않는다.
+            if dt and _plausible(dt): return dt
 
     # 2. JSON-LD
     for script in soup.find_all("script", type="application/ld+json"):
@@ -131,9 +136,7 @@ def extract_publication_date(soup: BeautifulSoup | None, text: str = "", url: st
             if dt: found_dates.append(dt)
 
     if found_dates:
-        # 발견된 날짜 중 미래의 날짜나 너무 과거(2000년 이전)는 제외
-        now = datetime.now(timezone.utc)
-        valid_dates = [d for d in found_dates if 2000 < d.year <= now.year + 1 and d < now + timedelta(days=2)]
+        valid_dates = [d for d in found_dates if _plausible(d)]
         if valid_dates:
             # 기사 발행일은 보통 발견된 날짜 중 가장 이른 날짜일 가능성이 높음 (Update된 날짜가 섞일 수 있으므로)
             # 단, meta tag나 JSON-LD에서 나온 날짜가 있으면 그것을 더 신뢰해야 함.
@@ -261,12 +264,15 @@ def build_lawsuits_from_news(news_items, known_cases, lookback_days: int = 3) ->
     results: List[Lawsuit] = []
     debug_log(f"build_lawsuits_from_news items={len(news_items)} lookback={lookback_days}")
     cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+    unreadable = 0
     for item in news_items:
         if item.published_at and item.published_at < cutoff:
             continue
         text, final_url, soup = fetch_page_text(item.url)
         if not text:
-            continue
+            # 접속이 막힌 매체도 많다. 버리지 않고 RSS 제목만으로 판단한다.
+            unreadable += 1
+            text, final_url, soup = item.title, item.url, None
 
         hay = (item.title + " " + text)
         lower = hay.lower()
@@ -277,7 +283,11 @@ def build_lawsuits_from_news(news_items, known_cases, lookback_days: int = 3) ->
         enrich = enrich_from_known(text, item.title, known_cases)
 
         # 1) 본문에서 소송번호/사건명 추출 (가장 정확)
-        case_number = enrich.get("case_number") or extract_case_number(text)
+        case_number = extract_case_number(text)
+        if case_number == "미확인":
+            case_number = enrich.get("case_number") or case_number
+        elif enrich.get("case_number") and enrich["case_number"] not in text:
+            enrich = {}  # 기사에 다른 소송번호가 있으면 등록된 사건은 언급만 된 것이다.
         article_title = item.title
         case_title = enrich.get("case_title") or extract_case_title_from_text(text)
         if case_title == "미확인":
@@ -303,6 +313,9 @@ def build_lawsuits_from_news(news_items, known_cases, lookback_days: int = 3) ->
                 article_urls=sorted(list({final_url, item.url})),
             )
         )
+
+    if unreadable:
+        print(f"[INFO] 기사 {unreadable}/{len(news_items)}건은 본문을 열지 못해 제목만으로 판단했습니다.")
 
     # 병합
     merged: Dict[tuple[str, str, str], Lawsuit] = {}
