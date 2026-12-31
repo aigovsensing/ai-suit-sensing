@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from typing import Optional, List
 from collector.builder import build_from_api, build_from_csv
 from collector.normalize import statistics
-from scripts.generate_reports import build_prompt, parse_dates
+from scripts.generate_reports import ai_only, build_prompt, parse_dates, scope_note
 import google.generativeai as genai
 from docx import Document
 from io import BytesIO
@@ -337,6 +337,10 @@ def generate_report(request: dict):
         data = build_from_api()
         df = pd.DataFrame(data)
 
+    total = len(df)
+    df = ai_only(df)
+    note = scope_note(total, len(df))
+
     # Filter by month
     if report_type == "filing_date":
         date_col = find_col_in_df(["소송제기일", "Filing Date"], df)
@@ -383,7 +387,7 @@ def generate_report(request: dict):
 
                     if response.candidates and response.candidates[0].content.parts:
                         logger.info(f"Report generated successfully for {month} ({report_type}) via {current_model}")
-                        return {"report": response.text}
+                        return {"report": response.text + note}
 
                     logger.error("Gemini response blocked or no candidates. This might be due to content safety filters.")
                     return {"report": "### 보고서 생성 실패\n\nGemini AI의 응답이 차단되었습니다. 데이터의 민감도 설정을 확인하거나, 질문 내용을 검토해주세요."}

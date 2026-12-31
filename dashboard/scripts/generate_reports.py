@@ -47,6 +47,7 @@ DATA_DIR = os.path.join(DASHBOARD_DIR, "data")
 sys.path.insert(0, DASHBOARD_DIR)
 import pandas as pd  # noqa: E402
 from collector.normalize import defendants  # noqa: E402
+from collector.relevance import ai_related  # noqa: E402
 
 
 # --- backend/main.py 와 동일한 폴백 체인 -----------------------------------
@@ -238,6 +239,17 @@ def load_df(csv_path):
     return df
 
 
+def ai_only(df):
+    """AI 단서가 있는 사건만 남긴다. 무관한 소송이 섞이면 동향과 순위가 왜곡된다."""
+    keep = [c for c in df.columns if "변호사" not in str(c)]
+    mask = [ai_related(*row) for row in df[keep].itertuples(index=False, name=None)]
+    return df[mask].copy()
+
+
+def scope_note(total, used):
+    return f"\n\n---\n> ℹ️ 등록된 소송 {total}건 중 AI 관련 표현이 있는 {used}건을 기준으로 작성했습니다." if used < total else ""
+
+
 def month_input_hash(filtered_df):
     """그 달의 사건이 바뀐 경우에만 달라진다.
 
@@ -277,6 +289,10 @@ def main():
     print(f"[reports] 데이터셋: {dataset} | types={types} | max_months={max_months}")
 
     df = load_df(csv_path)
+    total = len(df)
+    df = ai_only(df)
+    note = scope_note(total, len(df))
+    print(f"[reports] AI 단서가 있는 사건 {len(df)}/{total}건 사용")
 
     report_root = os.path.join(docs, "api", "report")
     os.makedirs(report_root, exist_ok=True)
@@ -334,7 +350,7 @@ def main():
                 failed += 1
                 continue
             with open(out_path, "w", encoding="utf-8") as f:
-                json.dump({"report": md}, f, ensure_ascii=False)
+                json.dump({"report": md + note}, f, ensure_ascii=False)
             manifest[mkey] = h
             save_manifest()
             generated += 1
