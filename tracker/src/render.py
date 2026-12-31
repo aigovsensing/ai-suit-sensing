@@ -8,6 +8,7 @@ from datetime import datetime
 from .extract import Lawsuit
 from .courtlistener import CLDocument, CLCaseSummary
 from .utils import debug_log, slugify_case_name
+from .relevance import ai_related
 from .complaint_parse import dataset_url, extract_dataset_names
 
 def _esc(s: str) -> str:
@@ -120,8 +121,8 @@ def _slugify_case_name(name: str) -> str:
 # 비인가 데이터 학습 소송 감지 기준 정의
 # =====================================================
 DETECTION_CRITERIA = [
-    ("무단 데이터 수집 명시", ["scrape", "crawl", "ingest", "harvest", "mining", "extraction", "bulk", "collection", "robots.txt", "common crawl", "laion", "the pile", "bookcorpus", "unauthorized"], 25),
-    ("모델 학습 직접 언급", ["train", "training", "model", "llm", "generative ai", "genai", "gpt", "transformer", "weight", "fine-tune", "diffusion", "inference"], 20),
+    ("무단 데이터 수집 명시", ["scrape", "scraping", "crawl", "ingest", "harvest", "mining", "extraction", "bulk", "collection", "robots.txt", "common crawl", "laion", "the pile", "bookcorpus", "unauthorized"], 25),
+    ("모델 학습 직접 언급", ["train", "training", "model", "llm", "generative ai", "genai", "gpt", "chatgpt", "transformer", "weight", "fine-tune", "diffusion", "inference"], 20),
     ("저작권 직접 언급", ["820", "3820", "copyright"], 30),
     ("저작권 관련/쟁점", ["infringement", "dmca", "fair use", "derivative", "exclusive"], 10),
     ("상업적 사용", ["commercial", "profit", "monetiz", "revenue", "subscription", "enterprise", "paid", "for-profit"], 10),
@@ -133,24 +134,42 @@ DETECTION_CRITERIA = [
 # =====================================================
 # 뉴스 감지 레벨
 # =====================================================
-def calculate_news_detection_score(title: str, reason: str) -> tuple[int, List[str]]:
-    score = 0
-    matched_keywords = []
-    text = f"{title or ''} {reason or ''}".lower()
+# 다른 분야에서도 흔한 말(사업 모델, 체중, 합리적 추론)이라 AI 관련 글에서만 학습 언급으로 본다.
+_AMBIGUOUS_KEYWORDS = {"model", "weight", "transformer", "inference"}
+AI_CASE_POINTS = 20
 
+
+def _found_keywords(keywords: List[str], text: str, is_ai: bool) -> List[str]:
+    """단어의 시작이 맞는 키워드만 찾는다 (restraint→train, determining→mining 오탐 방지)."""
+    return [
+        k for k in keywords
+        if (is_ai or k not in _AMBIGUOUS_KEYWORDS) and re.search(rf"(?<![a-z0-9]){re.escape(k)}", text)
+    ]
+
+
+def _detection_score(text: str, is_ai: bool, is_copyright: bool) -> tuple[int, List[str]]:
+    score, matched = 0, []
+    if is_ai:
+        score += AI_CASE_POINTS
+        matched.append("AI 관련 확인")
     for name, keywords, points in DETECTION_CRITERIA:
-        found = [k for k in keywords if k in text]
+        found = _found_keywords(keywords, text, is_ai)
         if found:
             score += points
             # 각 카테고리에서 발견된 첫 2개 키워드만 표시 (너무 길어짐 방지)
-            matched_keywords.append(f"{name}: {', '.join(found[:2])}")
-
+            matched.append(f"{name}: {', '.join(found[:2])}")
     # [핵심] 저작권 + 모델 학습 동시 감지 시 가점 (+50)
-    if any(k in text for k in ["820", "3820", "copyright"]) and any(k in text for k in ["train", "training"]):
+    if is_copyright and _found_keywords(["train"], text, is_ai):
         score += 50
-        matched_keywords.insert(0, "핵심: 저작권 소송 내 모델 학습 직접 언급 (Critical)")
+        matched.insert(0, "핵심: 저작권 소송 내 모델 학습 직접 언급 (Critical)")
+    return max(0, min(score, 100)), matched
 
-    return max(0, min(score, 100)), matched_keywords
+
+def calculate_news_detection_score(title: str, reason: str) -> tuple[int, List[str]]:
+    text = f"{title or ''} {reason or ''}".lower()
+    # reason 은 모든 기사에 'AI 모델 학습…' 이라는 공통 문구가 들어가므로 제목만으로 판단한다.
+    is_copyright = bool(_found_keywords(["820", "3820", "copyright"], text, True))
+    return _detection_score(text, ai_related(title), is_copyright)
 
 
 def format_detection_level(score: int) -> str:
@@ -167,45 +186,11 @@ def format_detection_level(score: int) -> str:
 # RECAP 감지 레벨
 # =====================================================
 def calculate_case_detection_score(case: CLCaseSummary) -> int:
-    score = 0
-    text = f"{case.extracted_ai_snippet or ''} {case.extracted_causes or ''}".lower()
     nature = (case.nature_of_suit or "").lower()
-
-    # 0. 핵심 AI 학습 저작권 소송 (+50)
-    # 820 Copyright 이면서 소장 내 train 키워드 발견 시 (Critical Priority)
-    if ("820" in nature or "copyright" in nature) and any(k in text for k in ["train", "training"]):
-        score += 50
-
-    # 1. 무단 데이터 수집 명시 (+25)
-    if any(k in text for k in ["scrape", "crawl", "ingest", "harvest", "mining", "extraction", "bulk", "collection", "robots.txt", "common crawl", "laion", "the pile", "bookcorpus", "unauthorized"]):
-        score += 25
-    
-    # 2. 모델 학습 직접 언급 (+20)
-    if any(k in text for k in ["train", "training", "model", "llm", "generative ai", "genai", "gpt", "transformer", "weight", "fine-tune", "diffusion", "inference"]):
-        score += 20
-    
-    # 3. 저작권 직접 언급 (+30)
-    # NOS 코드 820, 3820 또는 copyright 키워드
-    if "820" in nature or "3820" in nature or any(k in text for k in ["820", "3820", "copyright"]):
-        score += 30
-
-    # 4. 저작권 관련/쟁점 (+10)
-    if any(k in text for k in ["infringement", "dmca", "fair use", "derivative", "exclusive"]):
-        score += 10
-
-    # 5. 상업적 사용 (+10)
-    if any(k in text for k in ["commercial", "profit", "monetiz", "revenue", "subscription", "enterprise", "paid", "for-profit"]):
-        score += 10
-        
-    # 6. 집단소송 (+5)
-    if any(k in text for k in ["class action", "putative class", "representative"]):
-        score += 5
-
-    # 7. 데이터 제공 계약/협력 (-10)
-    if any(k in text for k in ["contract", "licensing", "agreement", "partnership", "계약", "협력", "제휴"]):
-        score -= 10
-
-    return max(0, min(score, 100))
+    text = f"{nature} {case.extracted_ai_snippet or ''} {case.extracted_causes or ''}".lower()
+    is_ai = ai_related(case.case_name, case.cause, case.extracted_causes, case.extracted_ai_snippet)
+    # 핵심 가점은 소송 종류가 저작권(820)일 때만 준다.
+    return _detection_score(text, is_ai, "820" in nature or "copyright" in nature)[0]
 
 
 # =====================================================
@@ -370,7 +355,8 @@ def render_markdown(
         # CLDocument를 docket_id 기준으로 매핑
         doc_map = {}
         for d in cl_docs:
-            if d.docket_id:
+            # 소장을 여러 건 찾았으면 본문을 읽은 것을 우선한다.
+            if d.docket_id and (d.docket_id not in doc_map or (d.pdf_text_snippet and not doc_map[d.docket_id].pdf_text_snippet)):
                 doc_map[d.docket_id] = d
         
         lines.append("")
@@ -389,7 +375,8 @@ def render_markdown(
             ext_snippet = c.extracted_ai_snippet
             if c.docket_id in doc_map:
                 doc = doc_map[c.docket_id]
-                ext_causes = doc.extracted_causes or ext_causes
+                if doc.extracted_causes and doc.extracted_causes != "미확인":
+                    ext_causes = doc.extracted_causes
                 ext_snippet = doc.extracted_ai_snippet or ext_snippet
             
             # 감지 레벨 계산용 임시 객체 (원본 보호)
@@ -399,7 +386,8 @@ def render_markdown(
             score = calculate_case_detection_score(c_copy)
             scored_cases.append((score, c, ext_causes, ext_snippet))
             
-        scored_cases.sort(key=lambda x: (x[0], x[1].recent_updates if x[1].recent_updates != "미확인" else ""), reverse=True)
+        # AI 관련 단서가 있는 소송을 먼저 보여 준다.
+        scored_cases.sort(key=lambda x: (ai_related(x[1].case_name, x[1].cause, x[2], x[3]), x[0], x[1].recent_updates if x[1].recent_updates != "미확인" else ""), reverse=True)
 
         for idx, (score, c, extracted_causes, extracted_ai_snippet) in enumerate(scored_cases, start=1):             
                 slug = _slugify_case_name(c.case_name)
@@ -613,6 +601,7 @@ def render_markdown(
     lines.append("| 항목 | 조건 (주요 키워드) | 점수 |")
     lines.append("|---|---|---|")
     lines.append("| **핵심 AI 학습 저작권 소송** | **(820/Copyright) + (Train/Training)** | **+50** |")
+    lines.append(f"| AI 관련 확인 | 소송명·소장·기사 제목에 AI 표현 또는 AI 기업명 | +{AI_CASE_POINTS} |")
     for name, keywords, points in DETECTION_CRITERIA:
         kw_str = ", ".join(keywords[:5]) + " 등"
         sign = "+" if points > 0 else ""

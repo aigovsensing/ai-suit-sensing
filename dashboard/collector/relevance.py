@@ -18,7 +18,7 @@ _COMPANIES = (
 _TERMS = (
     r"artificial intelligence|generative|machine[- ]learning|deep[- ]?learning|neural network|chatbot|chatgpt|"
     r"\bgpt-?\d|\bllms?\b|language models?|foundation models?|diffusion model|training data|deep ?fake|"
-    r"voice clon|facial recognition|"
+    r"voice clon|\bllama\b|stable diffusion|copilot|facial recognition|"
     r"\btrain(?:s|ed|ing)?\b[^.]{0,80}\b(?:models?|algorithms?)\b|\bmodels?\b[^.]{0,40}\btrain(?:ed|ing)\b|"
     r"인공 ?지능|생성형|기계 ?학습|머신 ?러닝|딥러닝|언어 ?모델|파운데이션 ?모델|챗봇|챗gpt|딥페이크|"
     r"학습 ?(?:용 ?)?데이터|데이터 ?학습|모델 ?학습|얼굴 ?인식|음성 ?(?:복제|합성)"

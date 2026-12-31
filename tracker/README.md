@@ -242,6 +242,9 @@ Secret이 있으면 파일보다 우선합니다. 값이 잘못됐으면 경고�
 ### CourtListener 조회 실패 표시
 "3. 신규 소송 제기 현황"은 조회 실패와 0건을 구분합니다. 검색이 모두 실패하면 "⚠️ 조회 실패", 일부만 실패하면 찾은 소송과 함께 "⚠️ 일부 조회 실패"를 표시합니다. 자주 보이면 `COURTLISTENER_TOKEN`과 호출 한도를 확인하세요.
 
+### AI 단서가 없는 소송
+CourtListener 의미 검색은 상표권·제조물 책임처럼 무관한 소송도 함께 돌려줍니다. "3. 신규 소송 제기 현황"은 소송명이나 소장에 AI 표현 또는 AI 기업명이 있는 소송만 본문에 싣고, 나머지는 접힌 "참고용" 목록에 남깁니다. RECAP 표에서는 AI 단서가 있는 소송이 먼저 나옵니다. 판정 규칙은 [`src/relevance.py`](./src/relevance.py)에 있으며, 놓치는 표현이 있으면 여기에 추가하세요(analyzer·dashboard 사본도 같은 내용이어야 하며 테스트가 확인합니다).
+
 ### 테스트
 네트워크나 Secret 없이 실행됩니다. `main` push와 PR마다 [`tests.yml`](../.github/workflows/tests.yml)이 tracker·analyzer·dashboard 테스트와 워크플로 문법 검사를 자동 실행합니다. `test_full_day.py`는 하루 전체(조간 → 석간 → 통합 정리)를 실제 코드로 실행해 메일이 종류별로 한 번씩만 나가는지 확인합니다.
 
@@ -254,15 +257,17 @@ pip install pytest && python -m pytest -q test
 | 항목 | 조건 (주요 키워드) | 점수 |
 |---|---|---|
 | **핵심 AI 학습 저작권 소송** | **(820/Copyright) + (Train/Training)** | **+50** |
+| **AI 관련 확인** | 소송명·소장·기사 제목에 AI 표현 또는 AI 기업명 | +20 |
 | **저작권 직접 언급** | 820, 3820, copyright 등 | +30 |
-| **무단 데이터 수집 명시** | scrape, crawl, ingest, harvest, mining, extraction, bulk, collection, robots.txt, common crawl, laion, the pile, bookcorpus, unauthorized 등 | +25 |
-| **모델 학습 직접 언급** | train, training, model, llm, generative ai, genai, gpt, transformer, weight, fine-tune, diffusion, inference 등 | +20 |
+| **무단 데이터 수집 명시** | scrape, scraping, crawl, ingest, harvest, mining, extraction, bulk, collection, robots.txt, common crawl, laion, the pile, bookcorpus, unauthorized 등 | +25 |
+| **모델 학습 직접 언급** | train, training, model, llm, generative ai, genai, gpt, chatgpt, transformer, weight, fine-tune, diffusion, inference 등 | +20 |
 | **저작권 관련/쟁점** | infringement, dmca, fair use, derivative, exclusive 등 | +10 |
 | **상업적 사용** | commercial, profit, monetiz, revenue, subscription, enterprise, paid, for-profit 등 | +10 |
 | **집단소송** | class action, putative class, representative 등 | +5 |
 | **데이터 제공 계약/협력**| contract, licensing, agreement, partnership, 계약, 협력, 제휴 등 | -10 |
 
 - **핵심 가점 항목**: 저작권 소송(Nature 820 등)이면서 문서 내에 모델 학습(Train/Training) 키워드가 동시에 발견될 경우 **+50점**의 추가 가점을 부여하여 최상위 리스크로 산정합니다.
+- **키워드 판정**: 단어의 시작이 일치할 때만 셉니다(`restraint`는 train이 아님). `model`, `weight`, `transformer`, `inference`는 다른 분야에서도 흔해 AI 관련이 확인된 건에서만 셉니다.
 - **감지 레벨 (Detection Level)**: 해당 건이 비인가 데이터 학습 소송과 얼마나 밀접한지를 표현합니다.
 - **80~100 🔥**: 무단 수집 + 학습 + 상업적 사용 (Critical High)
 - **60~79 ⚠️**: 모델 학습 직접 언급 및 관련 쟁점 수반 (High)
