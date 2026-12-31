@@ -118,20 +118,34 @@ _INLINE_STYLES = [
 ]
 
 
-def _apply_inline_styles(html: str) -> str:
+# Gmail 은 102KB 를 넘는 메일의 뒷부분을 자른다.
+_GMAIL_CLIP_BYTES = 100 * 1024
+# 표가 큰 메일은 셀마다 붙는 스타일이 대부분을 차지하므로, 한도를 넘을 때만 짧은 스타일을 쓴다.
+_COMPACT_STYLES = {
+    "td": "padding:4px 6px;border:1px solid #e0e0e0;",
+    "p": "margin:0 0 8px;", "li": "margin:2px 0;", "strong": "", "em": "",
+    "a": "color:#1565c0;",
+}
+
+
+def _apply_inline_styles(html: str, compact: bool = False) -> str:
     """BeautifulSoup을 사용하여 HTML 태그에 인라인 스타일을 적용합니다."""
     try:
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "html.parser")
-        style_map = dict(_INLINE_STYLES)
+        style_map = {**dict(_INLINE_STYLES), **(_COMPACT_STYLES if compact else {})}
 
         for tag_name, style in style_map.items():
+            if not style:
+                continue
             for tag in soup.find_all(tag_name):
                 existing = tag.get("style", "")
                 tag["style"] = (existing + ";" + style).lstrip(";")
 
         # 짝수/홀수 행 배경색 (테이블 가독성)
         for table in soup.find_all("table"):
+            if compact:
+                break
             rows = table.find_all("tr")
             for i, row in enumerate(rows[1:], 1):  # 헤더 제외
                 bg = "#fafafa" if i % 2 == 0 else "#ffffff"
@@ -142,7 +156,7 @@ def _apply_inline_styles(html: str) -> str:
         return html
 
 
-def _markdown_to_html(text: str) -> str:
+def _markdown_to_html(text: str, compact: bool = False) -> str:
     """Markdown 텍스트를 인라인 스타일이 적용된 HTML로 변환합니다."""
     try:
         # GitHub-style alert (> [!NOTE] 등) → 색상 박스로 변환
@@ -180,7 +194,7 @@ def _markdown_to_html(text: str) -> str:
         )
 
         raw_html = md_lib.markdown(text, extensions=_MD_EXTENSIONS)
-        return _apply_inline_styles(raw_html)
+        return _apply_inline_styles(raw_html, compact)
     except Exception as e:
         debug_log(f"Markdown → HTML 변환 실패 (plain text 폴백): {e}")
         # 실패 시 plain text를 간단히 <p>로 감싸서 반환
@@ -475,6 +489,14 @@ def send_email_report(subject: str, content: str, report_type: str | None = None
         title_line = title_line,
         body_html  = body_html,
     )
+
+    if len(full_html.encode("utf-8")) > _GMAIL_CLIP_BYTES:
+        full_html = _HTML_TEMPLATE.format(
+            subject=subject, title_line=title_line, body_html=_markdown_to_html(content, compact=True)
+        )
+        size = len(full_html.encode("utf-8"))
+        if size > _GMAIL_CLIP_BYTES:
+            log_warning(f"'{report_type}' 메일이 {size // 1024}KB 라 Gmail 에서 뒷부분이 접혀 보일 수 있습니다.")
 
     # ── 이메일 메시지 구성 (multipart/alternative) ─────────────
     # alternative: 클라이언트가 HTML을 지원하면 HTML, 아니면 plain text를 표시

@@ -70,8 +70,26 @@ def find_or_create_issue(owner: str, repo: str, token: str, title: str, label: s
     r2.raise_for_status()
     return int(r2.json()["number"])
 
+# GitHub 댓글 최대 길이는 65,536자다. 넘으면 등록이 거부되므로 여유를 두고 맞춘다.
+COMMENT_LIMIT = 65000
+_TRUNCATED = "\n\n> ⚠️ 내용이 GitHub 댓글 길이 한도를 넘어 뒷부분을 생략했습니다."
+
+def fit_comment(body: str) -> str:
+    """한도를 넘는 댓글을 줄 단위로 자른다. 맨 끝의 숨김 태그(발송 상태 등)는 유지한다."""
+    if len(body) <= COMMENT_LIMIT:
+        return body
+    m = re.search(r"\n*<!--[^\n]*-->\s*$", body)
+    tail = "\n\n" + m.group(0).strip() if m else ""
+    # 표나 접힌 영역 중간에서 잘려도 뒤의 안내문이 보이도록 닫는 태그 자리를 남긴다.
+    room = COMMENT_LIMIT - len(tail) - len(_TRUNCATED) - 200
+    kept = body[:room]
+    kept = kept[: kept.rfind("\n")] if "\n" in kept else kept
+    unclosed = min(kept.count("<details") - kept.count("</details>"), 10)
+    return kept + "\n\n</details>" * max(unclosed, 0) + _TRUNCATED + tail
+
 def create_comment(owner: str, repo: str, token: str, issue_number: int, body: str) -> dict:
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
+    body = fit_comment(body)
     r = send_with_retry(lambda: requests.post(url, headers=_headers(token), json={"body": body}, timeout=20), idempotent=False)
     r.raise_for_status()
     return r.json() or {}

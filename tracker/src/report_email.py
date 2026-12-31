@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from .email_sender import get_subject_for_report, is_email_enabled, send_email_report
-from .github_issue import create_comment, update_comment
+from .github_issue import COMMENT_LIMIT, create_comment, fit_comment, update_comment
 from .news_digest import to_email_markdown
 from .utils import debug_log
 
@@ -112,6 +112,10 @@ def publish_report(
 ) -> bool:
     """리포트를 이슈 댓글로 게시하고 이메일을 보낸다. 이메일 발송 성공 여부를 반환한다."""
     body = github_body.rstrip()
+    if len(body) > COMMENT_LIMIT - 100:
+        # 기사 전체 목록 때문에 한도를 넘으면, 주요 기사만 담은 이메일용 본문을 게시한다.
+        body = f"{email_body.rstrip()}\n\n> ℹ️ 전체 기사 목록은 GitHub 댓글 길이 한도를 넘어 생략했습니다."
+        body = fit_comment(body)
     if not is_email_enabled(report_type):
         create_comment(owner, repo, token, issue_no, body)
         debug_log(f"'{report_type}' 이메일 발송이 비활성화 상태라 댓글만 게시했습니다.")
